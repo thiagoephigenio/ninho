@@ -34,6 +34,8 @@ pub struct Snapshot {
     pub projects: Vec<ProjectView>,
     pub services: Vec<ServiceView>,
     pub installed: BTreeMap<String, Vec<String>>,
+    /// Versão de PHP usada por quem não pede nenhuma.
+    pub php_default: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -44,7 +46,10 @@ pub struct ProjectView {
     pub url: String,
     pub path: PathBuf,
     pub kind: ProjectKind,
+    /// Versão em uso (já resolvida: `8.2` vira `8.2.34`).
     pub php: Option<String>,
+    /// O que o `.ninho.toml` pede; `None` segue o padrão.
+    pub php_wanted: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -193,6 +198,7 @@ impl Engine {
                 path: p.path.clone(),
                 kind: p.kind,
                 php: self.php.by_project.get(&p.name).cloned(),
+                php_wanted: p.php_wanted.clone(),
             })
             .collect();
         let specs = self.specs.clone();
@@ -219,6 +225,7 @@ impl Engine {
                 .iter()
                 .map(|t| (t.to_string(), self.layout.installed_versions(t)))
                 .collect(),
+            php_default: self.php.default.clone(),
             warnings: self
                 .warnings
                 .iter()
@@ -226,6 +233,25 @@ impl Engine {
                 .chain(self.hosts_error.clone())
                 .collect(),
         }
+    }
+
+    /// Fixa a versão de PHP de um projeto (`None` volta ao padrão) e
+    /// recarrega. Só aceita versões instaladas.
+    pub fn set_project_php(&mut self, name: &str, version: Option<&str>) -> Result<Vec<String>> {
+        self.refresh();
+        let path = self
+            .projects
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| p.path.clone())
+            .ok_or_else(|| Error::Other(format!("Projeto {name} não encontrado.")))?;
+        if let Some(v) = version {
+            if !self.layout.installed_versions("php").iter().any(|i| i == v) {
+                return Err(Error::Other(format!("PHP {v} não está instalado.")));
+            }
+        }
+        project::set_php(&path, version)?;
+        Ok(self.reload())
     }
 
     /// Pasta da versão padrão do PHP (para o Composer usar o PHP do Ninho).
@@ -509,6 +535,29 @@ mod tests {
         }
         let e = Engine::open(dir.path()).unwrap();
         (dir, e)
+    }
+
+    #[test]
+    fn troca_php_do_projeto() {
+        let (dir, mut e) = engine();
+        let site = dir.path().join("www/site");
+        fs::create_dir_all(&site).unwrap();
+        fs::write(site.join("index.php"), "").unwrap();
+
+        e.set_project_php("site", Some("7.4.33")).unwrap();
+        let snap = e.snapshot();
+        assert_eq!(snap.projects[0].php.as_deref(), Some("7.4.33"));
+        assert_eq!(snap.projects[0].php_wanted.as_deref(), Some("7.4.33"));
+        assert_eq!(snap.php_default.as_deref(), Some("8.3.14"));
+        let conf = fs::read_to_string(dir.path().join("etc/nginx/sites/site.conf")).unwrap();
+        assert!(conf.contains("fastcgi_pass 127.0.0.1:9101;"), "{conf}");
+
+        e.set_project_php("site", None).unwrap();
+        assert_eq!(e.snapshot().projects[0].php.as_deref(), Some("8.3.14"));
+        assert!(!site.join(".ninho.toml").exists());
+
+        assert!(e.set_project_php("site", Some("5.6")).is_err());
+        assert!(e.set_project_php("nao-existe", None).is_err());
     }
 
     #[test]

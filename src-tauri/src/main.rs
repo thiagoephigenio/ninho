@@ -75,6 +75,19 @@ async fn create_project(
     with_engine(&state, |e| e.reload()).await
 }
 
+/// `version: None` volta o projeto para o PHP padrão.
+#[tauri::command]
+async fn set_project_php(
+    state: State<'_, Shared>,
+    name: String,
+    version: Option<String>,
+) -> Result<Vec<String>, String> {
+    with_engine(&state, move |e| {
+        e.set_project_php(&name, version.as_deref()).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
 #[tauri::command]
 fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -174,6 +187,7 @@ fn main() {
             stop_service,
             reload,
             create_project,
+            set_project_php,
             open_url,
             open_path,
         ])

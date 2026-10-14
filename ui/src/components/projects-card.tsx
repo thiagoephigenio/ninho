@@ -48,7 +48,7 @@ export function ProjectsCard({ snapshot, busy, run }: Props) {
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             {snapshot.projects.map((p) => (
-              <ProjectItem key={p.name} project={p} />
+              <ProjectItem key={p.name} project={p} snapshot={snapshot} busy={busy} run={run} />
             ))}
           </div>
         )}
@@ -57,19 +57,22 @@ export function ProjectsCard({ snapshot, busy, run }: Props) {
   )
 }
 
-function ProjectItem({ project: p }: { project: ProjectView }) {
+function ProjectItem({
+  project: p,
+  snapshot,
+  busy,
+  run,
+}: { project: ProjectView; snapshot: Snapshot } & Pick<Props, "busy" | "run">) {
   return (
     <div className="flex flex-col gap-3 rounded-lg border p-4 transition-colors hover:bg-muted/40">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="truncate font-medium">{p.name}</div>
-          <div className="truncate text-xs text-muted-foreground">
-            {p.domain}
-            {p.php && p.kind !== "static" && ` · PHP ${p.php}`}
-          </div>
+          <div className="truncate text-xs text-muted-foreground">{p.domain}</div>
         </div>
         <Badge variant="secondary">{KIND_LABEL[p.kind] ?? p.kind}</Badge>
       </div>
+      {p.kind !== "static" && <PhpSelect project={p} snapshot={snapshot} busy={busy} run={run} />}
       <div className="flex gap-2">
         <Button size="sm" onClick={() => openUrl(p.url)}>
           <GlobeIcon /> Abrir site
@@ -79,6 +82,55 @@ function ProjectItem({ project: p }: { project: ProjectView }) {
         </Button>
       </div>
     </div>
+  )
+}
+
+/** Valor do seletor para "seguir o PHP padrão" (sem `php` no .ninho.toml). */
+const DEFAULT = "__default"
+
+function PhpSelect({
+  project: p,
+  snapshot,
+  busy,
+  run,
+}: { project: ProjectView; snapshot: Snapshot } & Pick<Props, "busy" | "run">) {
+  const installed = snapshot.installed.php ?? []
+  if (installed.length === 0) return null
+
+  const items = [
+    { value: DEFAULT, label: `Padrão (PHP ${snapshot.php_default ?? "?"})` },
+    ...installed.map((v) => ({ value: v, label: `PHP ${v}` })),
+  ]
+  // .ninho.toml escrito à mão com prefixo ("8.2") ou versão que não existe.
+  if (p.php_wanted && !installed.includes(p.php_wanted)) {
+    const resolves = installed.some((v) => v.startsWith(`${p.php_wanted}.`))
+    items.splice(1, 0, {
+      value: p.php_wanted,
+      label: resolves ? `PHP ${p.php_wanted} (${p.php})` : `PHP ${p.php_wanted} (não instalado)`,
+    })
+  }
+  const value = p.php_wanted ?? DEFAULT
+
+  function change(next: string | null) {
+    if (!next || next === value) return
+    const version = next === DEFAULT ? null : next
+    const label = version ? `PHP ${version}` : `o PHP padrão (${snapshot.php_default})`
+    run(() => api.setProjectPhp(p.name, version), `${p.name} agora usa ${label}.`)
+  }
+
+  return (
+    <Select items={items} value={value} onValueChange={change} disabled={busy}>
+      <SelectTrigger size="sm" className="w-full" aria-label={`Versão do PHP de ${p.name}`}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((i) => (
+          <SelectItem key={i.value} value={i.value}>
+            {i.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 

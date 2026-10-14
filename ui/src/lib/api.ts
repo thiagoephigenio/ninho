@@ -27,7 +27,10 @@ export interface ProjectView {
   url: string
   path: string
   kind: ProjectKind
+  /** Versão em uso, já resolvida (`8.2` vira `8.2.34`). */
   php: string | null
+  /** O que o .ninho.toml pede; null segue o padrão. */
+  php_wanted: string | null
 }
 
 export interface Snapshot {
@@ -37,6 +40,8 @@ export interface Snapshot {
   projects: ProjectView[]
   services: ServiceView[]
   installed: Record<string, string[]>
+  /** Versão de PHP de quem não pede nenhuma. */
+  php_default: string | null
   warnings: string[]
 }
 
@@ -52,6 +57,9 @@ export const api = {
   reload: () => invoke<Errors>("reload"),
   createProject: (name: string, template: Template) =>
     invoke<Errors>("create_project", { name, template }),
+  /** `null` volta o projeto para o PHP padrão. */
+  setProjectPhp: (name: string, version: string | null) =>
+    invoke<Errors>("set_project_php", { name, version }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   openPath: (path: string) => invoke<void>("open_path", { path }),
 }

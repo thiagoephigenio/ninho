@@ -143,6 +143,39 @@ pub fn valid_new_name(name: &str) -> bool {
         && !name.starts_with('-')
 }
 
+/// Grava (ou remove, com `None`) a linha `php = "..."` do `.ninho.toml`
+/// do projeto. O resto do arquivo, inclusive comentários, fica como está;
+/// se ele sobrar vazio, é apagado.
+pub fn set_php(path: &Path, version: Option<&str>) -> crate::Result<()> {
+    use crate::Error;
+    let file = path.join(".ninho.toml");
+    let old = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(Error::io(&file, e)),
+    };
+    let is_php_key = |line: &str| {
+        let l = line.trim_start();
+        l.strip_prefix("php")
+            .is_some_and(|rest| rest.trim_start().starts_with('='))
+    };
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(v) = version {
+        lines.push(format!("php = \"{v}\""));
+    }
+    lines.extend(old.lines().filter(|l| !is_php_key(l)).map(String::from));
+
+    if lines.iter().all(|l| l.trim().is_empty()) {
+        if file.exists() {
+            std::fs::remove_file(&file).map_err(|e| Error::io(&file, e))?;
+        }
+        return Ok(());
+    }
+    let mut body = lines.join("\n");
+    body.push('\n');
+    std::fs::write(&file, body).map_err(|e| Error::io(&file, e))
+}
+
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Template {
@@ -265,6 +298,36 @@ mod tests {
         assert_eq!(ps[0].php_wanted.as_deref(), Some("7.4"));
         assert!(ps[0].docroot.ends_with("htdocs"));
         assert_eq!(ps[0].domain, "antigo.test");
+    }
+
+    #[test]
+    fn grava_php_preservando_o_resto() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        let file = p.join(".ninho.toml");
+        fs::write(&file, "# meu projeto\nphp = \"7.4\"\ndocroot = \"htdocs\"\n").unwrap();
+
+        set_php(p, Some("8.2.34")).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text, "php = \"8.2.34\"\n# meu projeto\ndocroot = \"htdocs\"\n");
+
+        set_php(p, None).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text, "# meu projeto\ndocroot = \"htdocs\"\n");
+    }
+
+    #[test]
+    fn cria_e_apaga_o_arquivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".ninho.toml");
+
+        set_php(dir.path(), Some("8.4")).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "php = \"8.4\"\n");
+
+        set_php(dir.path(), None).unwrap();
+        assert!(!file.exists());
+        // Sem arquivo e sem versão: nada a fazer.
+        set_php(dir.path(), None).unwrap();
     }
 
     #[test]
