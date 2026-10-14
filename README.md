@@ -30,17 +30,18 @@ crates/ninho-core/   núcleo em Rust (sem dependência de interface)
   src/engine.rs      junta tudo
   examples/headless.rs  roda sem interface (bom para testar)
 src-tauri/           app desktop: comandos, bandeja do sistema, janela
-ui/                  interface (HTML/CSS/JS puro, sem bundler)
+ui/                  interface (React + Vite + Tailwind + shadcn/ui)
 docs/ESPECIFICACAO.md  especificação do MVP
 ```
 
 ## Rodar em desenvolvimento
 
 Pré-requisitos no Windows: [Rust](https://rustup.rs), as *Build Tools* do
-Visual Studio (C++) e o WebView2 (já vem no Windows 11). Node.js é usado só
-para a CLI do Tauri.
+Visual Studio (C++), o WebView2 (já vem no Windows 11) e o Node.js (interface
+e CLI do Tauri).
 
 ```bash
+npm --prefix ui install         # uma vez: dependências da interface
 npx @tauri-apps/cli@2 dev      # abre o app com recarga automática
 npx @tauri-apps/cli@2 build    # gera o instalador (.msi / .exe)
 cargo test -p ninho-core       # testes do núcleo
