@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ninho</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.png" alt="" width="28" height="28">
+      <span>Ninho</span>
+    </div>
+    <div class="actions">
+      <button id="btn-reload" class="ghost" title="Relê www/ e ninho.toml e regrava as configurações">Recarregar</button>
+      <button id="btn-stop" class="ghost">Parar tudo</button>
+      <button id="btn-start" class="primary">Iniciar tudo</button>
+    </div>
+  </header>
+
+  <div id="warnings" class="warnings" hidden></div>
+
+  <main class="layout">
+    <aside class="panel">
+      <h2>Serviços</h2>
+      <ul id="services" class="services"></ul>
+      <p class="hint">
+        Binários ficam em <code>bin/&lt;ferramenta&gt;/&lt;versão&gt;</code>.
+        <a href="#" id="link-root">Abrir pasta do Ninho</a>
+      </p>
+    </aside>
+
+    <section class="panel grow">
+      <div class="section-head">
+        <h2>Projetos</h2>
+        <form id="new-project" class="new-project">
+          <input id="np-name" placeholder="nome-do-projeto" autocomplete="off" spellcheck="false" required>
+          <select id="np-template">
+            <option value="blank">Em branco</option>
+            <option value="laravel">Laravel (Composer)</option>
+          </select>
+          <button class="primary" type="submit">Criar</button>
+        </form>
+      </div>
+      <div id="projects" class="projects"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissões da janela principal. Abrir links e pastas passa pelos comandos do Ninho.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
