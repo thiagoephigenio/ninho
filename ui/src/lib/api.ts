@@ -31,6 +31,9 @@ export interface ProjectView {
   php: string | null
   /** O que o .ninho.toml pede; null segue o padrão. */
   php_wanted: string | null
+  /** Node em uso; null se não há nenhum em bin/node/ ou o pedido não existe. */
+  node: string | null
+  node_wanted: string | null
 }
 
 export interface Snapshot {
@@ -42,6 +45,8 @@ export interface Snapshot {
   installed: Record<string, string[]>
   /** Versão de PHP de quem não pede nenhuma. */
   php_default: string | null
+  /** Node de quem não pede nenhum (o mais novo instalado). */
+  node_default: string | null
   warnings: string[]
 }
 
@@ -60,6 +65,9 @@ export const api = {
   /** `null` volta o projeto para o PHP padrão. */
   setProjectPhp: (name: string, version: string | null) =>
     invoke<Errors>("set_project_php", { name, version }),
+  /** `null` volta o projeto para o Node padrão. */
+  setProjectNode: (name: string, version: string | null) =>
+    invoke<void>("set_project_node", { name, version }),
   /** Terminal na pasta do projeto, com o PHP dele no PATH. */
   openTerminal: (name: string) => invoke<void>("open_terminal", { name }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

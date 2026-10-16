@@ -9,6 +9,8 @@ O que ele já faz melhor que o Laragon:
 - **PHP por projeto.** Um `.ninho.toml` no projeto com `php = "7.4"` e aquele
   site roda no PHP 7.4, enquanto os outros seguem no padrão. Cada versão em uso
   sobe seu próprio `php-cgi`.
+- **Node por projeto**, do mesmo jeito (`node = "14"`). O botão *Terminal* do
+  projeto abre um console com o PHP e o Node dele no PATH.
 - **Configuração em texto** (`ninho.toml`) que dá para versionar.
 - **Núcleo separado da interface** (`crates/ninho-core`): a mesma lógica serve
   para uma CLI futura e é coberta por testes.
@@ -62,8 +64,11 @@ roadmap). Cada ferramenta vai em `bin/<ferramenta>/<versão>/`:
 | MySQL | dev.mysql.com → *ZIP Archive* | `bin/mysql/8.4.3/bin/mysqld.exe` |
 | Apache | apachelounge.com | `bin/apache/2.4.62/bin/httpd.exe` |
 | Mailpit | github.com/axllent/mailpit/releases | `bin/mailpit/1.21.0/mailpit.exe` |
+| Node | nodejs.org/dist → `node-v<versão>-win-x64.zip` | `bin/node/14.21.3/node.exe` |
+| Cmder (opcional) | cmder.app | `bin/cmder/1.3.25/Cmder.exe` |
 
-Basta descompactar o zip dentro da pasta da versão. No PHP, copie
+Basta descompactar o zip dentro da pasta da versão (no Node, o conteúdo da
+pasta `node-v14.21.3-win-x64`, não ela inteira). No PHP, copie
 `php.ini-development` para `php.ini` e ative `extension_dir = "ext"` e as
 extensões que o Laravel usa (`openssl`, `mbstring`, `pdo_mysql`, `fileinfo`,
 `curl`, `zip`).
@@ -102,6 +107,7 @@ ui_port = 8025
 
 ```toml
 php = "7.4"               # versão de PHP só deste projeto
+node = "14"               # versão do Node no terminal do projeto
 docroot = "htdocs"        # padrão: public/ se existir, senão a raiz
 domain = "antigo.test"
 ```

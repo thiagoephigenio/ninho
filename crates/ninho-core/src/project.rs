@@ -12,6 +12,8 @@ pub struct Project {
     pub kind: ProjectKind,
     /// Versão de PHP pedida pelo projeto (`.ninho.toml`), se houver.
     pub php_wanted: Option<String>,
+    /// Versão do Node pedida pelo projeto, se houver.
+    pub node_wanted: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -25,11 +27,12 @@ pub enum ProjectKind {
 }
 
 /// `.ninho.toml` opcional dentro do projeto. Este arquivo é o que permite
-/// uma versão de PHP diferente por projeto.
+/// uma versão de PHP (e de Node) diferente por projeto.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct ProjectOverrides {
     pub php: Option<String>,
+    pub node: Option<String>,
     pub docroot: Option<String>,
     pub domain: Option<String>,
 }
@@ -74,6 +77,7 @@ fn load(path: &Path, name: &str, tld: &str) -> Project {
         docroot,
         kind: detect_kind(path),
         php_wanted: ov.php,
+        node_wanted: ov.node,
     }
 }
 
@@ -143,10 +147,10 @@ pub fn valid_new_name(name: &str) -> bool {
         && !name.starts_with('-')
 }
 
-/// Grava (ou remove, com `None`) a linha `php = "..."` do `.ninho.toml`
-/// do projeto. O resto do arquivo, inclusive comentários, fica como está;
-/// se ele sobrar vazio, é apagado.
-pub fn set_php(path: &Path, version: Option<&str>) -> crate::Result<()> {
+/// Grava (ou remove, com `None`) a linha `<key> = "..."` (`php`, `node`)
+/// do `.ninho.toml` do projeto. O resto do arquivo, inclusive comentários,
+/// fica como está; se ele sobrar vazio, é apagado.
+pub fn set_version(path: &Path, key: &str, version: Option<&str>) -> crate::Result<()> {
     use crate::Error;
     let file = path.join(".ninho.toml");
     let old = match std::fs::read_to_string(&file) {
@@ -154,16 +158,16 @@ pub fn set_php(path: &Path, version: Option<&str>) -> crate::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(Error::io(&file, e)),
     };
-    let is_php_key = |line: &str| {
+    let is_key = |line: &str| {
         let l = line.trim_start();
-        l.strip_prefix("php")
+        l.strip_prefix(key)
             .is_some_and(|rest| rest.trim_start().starts_with('='))
     };
     let mut lines: Vec<String> = Vec::new();
     if let Some(v) = version {
-        lines.push(format!("php = \"{v}\""));
+        lines.push(format!("{key} = \"{v}\""));
     }
-    lines.extend(old.lines().filter(|l| !is_php_key(l)).map(String::from));
+    lines.extend(old.lines().filter(|l| !is_key(l)).map(String::from));
 
     if lines.iter().all(|l| l.trim().is_empty()) {
         if file.exists() {
@@ -307,11 +311,11 @@ mod tests {
         let file = p.join(".ninho.toml");
         fs::write(&file, "# meu projeto\nphp = \"7.4\"\ndocroot = \"htdocs\"\n").unwrap();
 
-        set_php(p, Some("8.2.34")).unwrap();
+        set_version(p, "php", Some("8.2.34")).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(text, "php = \"8.2.34\"\n# meu projeto\ndocroot = \"htdocs\"\n");
 
-        set_php(p, None).unwrap();
+        set_version(p, "php", None).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(text, "# meu projeto\ndocroot = \"htdocs\"\n");
     }
@@ -321,13 +325,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(".ninho.toml");
 
-        set_php(dir.path(), Some("8.4")).unwrap();
+        set_version(dir.path(), "php", Some("8.4")).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "php = \"8.4\"\n");
 
-        set_php(dir.path(), None).unwrap();
+        set_version(dir.path(), "php", None).unwrap();
         assert!(!file.exists());
         // Sem arquivo e sem versão: nada a fazer.
-        set_php(dir.path(), None).unwrap();
+        set_version(dir.path(), "php", None).unwrap();
     }
 
     #[test]

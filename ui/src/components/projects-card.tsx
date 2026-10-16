@@ -73,6 +73,7 @@ function ProjectItem({
         <Badge variant="secondary">{KIND_LABEL[p.kind] ?? p.kind}</Badge>
       </div>
       {p.kind !== "static" && <PhpSelect project={p} snapshot={snapshot} busy={busy} run={run} />}
+      <NodeSelect project={p} snapshot={snapshot} busy={busy} run={run} />
       <div className="flex gap-2">
         <Button size="sm" onClick={() => openUrl(p.url)}>
           <GlobeIcon /> Abrir site
@@ -88,42 +89,89 @@ function ProjectItem({
   )
 }
 
-/** Valor do seletor para "seguir o PHP padrão" (sem `php` no .ninho.toml). */
+/** Valor do seletor para "seguir o padrão" (sem a chave no .ninho.toml). */
 const DEFAULT = "__default"
 
-function PhpSelect({
-  project: p,
-  snapshot,
+type ToolProps = { project: ProjectView; snapshot: Snapshot } & Pick<Props, "busy" | "run">
+
+function PhpSelect({ project: p, snapshot, ...rest }: ToolProps) {
+  return (
+    <VersionSelect
+      {...rest}
+      project={p.name}
+      label="PHP"
+      installed={snapshot.installed.php ?? []}
+      fallback={snapshot.php_default}
+      wanted={p.php_wanted}
+      resolved={p.php}
+      save={(v) => api.setProjectPhp(p.name, v)}
+    />
+  )
+}
+
+function NodeSelect({ project: p, snapshot, ...rest }: ToolProps) {
+  return (
+    <VersionSelect
+      {...rest}
+      project={p.name}
+      label="Node"
+      installed={snapshot.installed.node ?? []}
+      fallback={snapshot.node_default}
+      wanted={p.node_wanted}
+      resolved={p.node}
+      save={(v) => api.setProjectNode(p.name, v)}
+    />
+  )
+}
+
+function VersionSelect({
+  project,
+  label,
+  installed,
+  fallback,
+  wanted,
+  resolved,
+  save,
   busy,
   run,
-}: { project: ProjectView; snapshot: Snapshot } & Pick<Props, "busy" | "run">) {
-  const installed = snapshot.installed.php ?? []
+}: {
+  project: string
+  label: string
+  installed: string[]
+  /** Versão de quem segue o padrão. */
+  fallback: string | null
+  /** O que o .ninho.toml pede. */
+  wanted: string | null
+  /** Versão em uso, já resolvida. */
+  resolved: string | null
+  save: (version: string | null) => Promise<unknown>
+} & Pick<Props, "busy" | "run">) {
   if (installed.length === 0) return null
 
   const items = [
-    { value: DEFAULT, label: `Padrão (PHP ${snapshot.php_default ?? "?"})` },
-    ...installed.map((v) => ({ value: v, label: `PHP ${v}` })),
+    { value: DEFAULT, label: `Padrão (${label} ${fallback ?? "?"})` },
+    ...installed.map((v) => ({ value: v, label: `${label} ${v}` })),
   ]
   // .ninho.toml escrito à mão com prefixo ("8.2") ou versão que não existe.
-  if (p.php_wanted && !installed.includes(p.php_wanted)) {
-    const resolves = installed.some((v) => v.startsWith(`${p.php_wanted}.`))
+  if (wanted && !installed.includes(wanted)) {
+    const resolves = installed.some((v) => v.startsWith(`${wanted}.`))
     items.splice(1, 0, {
-      value: p.php_wanted,
-      label: resolves ? `PHP ${p.php_wanted} (${p.php})` : `PHP ${p.php_wanted} (não instalado)`,
+      value: wanted,
+      label: resolves ? `${label} ${wanted} (${resolved})` : `${label} ${wanted} (não instalado)`,
     })
   }
-  const value = p.php_wanted ?? DEFAULT
+  const value = wanted ?? DEFAULT
 
   function change(next: string | null) {
     if (!next || next === value) return
     const version = next === DEFAULT ? null : next
-    const label = version ? `PHP ${version}` : `o PHP padrão (${snapshot.php_default})`
-    run(() => api.setProjectPhp(p.name, version), `${p.name} agora usa ${label}.`)
+    const name = version ? `${label} ${version}` : `o ${label} padrão (${fallback})`
+    run(() => save(version), `${project} agora usa ${name}.`)
   }
 
   return (
     <Select items={items} value={value} onValueChange={change} disabled={busy}>
-      <SelectTrigger size="sm" className="w-full" aria-label={`Versão do PHP de ${p.name}`}>
+      <SelectTrigger size="sm" className="w-full" aria-label={`Versão do ${label} de ${project}`}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

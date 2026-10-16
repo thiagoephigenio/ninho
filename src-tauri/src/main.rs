@@ -88,6 +88,19 @@ async fn set_project_php(
     .await?
 }
 
+/// `version: None` volta o projeto para o Node padrão.
+#[tauri::command]
+async fn set_project_node(
+    state: State<'_, Shared>,
+    name: String,
+    version: Option<String>,
+) -> Result<(), String> {
+    with_engine(&state, move |e| {
+        e.set_project_node(&name, version.as_deref()).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
 #[tauri::command]
 async fn open_terminal(state: State<'_, Shared>, name: String) -> Result<(), String> {
     with_engine(&state, move |e| e.open_terminal(&name).map_err(|e| e.to_string())).await?
@@ -193,6 +206,7 @@ fn main() {
             reload,
             create_project,
             set_project_php,
+            set_project_node,
             open_terminal,
             open_url,
             open_path,

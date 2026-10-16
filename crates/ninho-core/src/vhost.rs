@@ -259,6 +259,7 @@ mod tests {
             docroot: PathBuf::from("/n/www/loja/public"),
             kind: ProjectKind::Laravel,
             php_wanted: None,
+            node_wanted: None,
         }
     }
 

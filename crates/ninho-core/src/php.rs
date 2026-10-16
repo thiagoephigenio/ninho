@@ -97,6 +97,7 @@ mod tests {
             docroot: PathBuf::from(name),
             kind: ProjectKind::Php,
             php_wanted: php.map(Into::into),
+            node_wanted: None,
         }
     }
 

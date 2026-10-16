@@ -1,6 +1,7 @@
 //! Abre um terminal na pasta de um projeto, com as ferramentas do Ninho
 //! (o PHP daquele projeto, o cliente do MySQL) na frente do PATH.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -13,13 +14,15 @@ pub struct Shell {
     pub cwd: PathBuf,
     /// Pastas que vão antes do PATH do sistema, na ordem.
     pub path: Vec<PathBuf>,
+    /// Variáveis extras (ex.: `NPM_CONFIG_PREFIX`).
+    pub env: Vec<(String, OsString)>,
     /// Linha mostrada ao abrir (ex.: `loja — PHP 8.2.34`).
     pub title: String,
 }
 
 impl Shell {
     /// PATH do sistema com as pastas do Ninho na frente.
-    pub fn path_var(&self) -> Option<std::ffi::OsString> {
+    pub fn path_var(&self) -> Option<OsString> {
         let old = std::env::var_os("PATH").unwrap_or_default();
         let mut parts = self.path.clone();
         parts.extend(std::env::split_paths(&old));
@@ -55,6 +58,7 @@ pub fn open(layout: &Layout, shell: &Shell) -> Result<()> {
     if let Some(path) = shell.path_var() {
         cmd.env("PATH", path);
     }
+    cmd.envs(shell.env.iter().map(|(k, v)| (k, v)));
     cmd.spawn()
         .map(drop)
         .map_err(|e| Error::Other(format!("Não consegui abrir o terminal: {e}")))
@@ -107,6 +111,7 @@ mod tests {
         let shell = Shell {
             cwd: PathBuf::from("."),
             path: vec![PathBuf::from("ninho-php")],
+            env: vec![],
             title: String::new(),
         };
         let path = shell.path_var().unwrap();

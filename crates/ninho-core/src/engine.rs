@@ -13,7 +13,7 @@ use crate::services::{Aux, ServiceSpec, Status, Supervisor};
 use crate::terminal::{self, Shell};
 use crate::{fwd, hosts, vhost, Error, Result};
 
-pub const TOOLS: [&str; 5] = ["nginx", "apache", "php", "mysql", "mailpit"];
+pub const TOOLS: [&str; 6] = ["nginx", "apache", "php", "mysql", "mailpit", "node"];
 
 pub struct Engine {
     pub layout: Layout,
@@ -37,6 +37,8 @@ pub struct Snapshot {
     pub installed: BTreeMap<String, Vec<String>>,
     /// Versão de PHP usada por quem não pede nenhuma.
     pub php_default: Option<String>,
+    /// Node usado por quem não pede nenhum (o mais novo em `bin/node/`).
+    pub node_default: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -51,6 +53,9 @@ pub struct ProjectView {
     pub php: Option<String>,
     /// O que o `.ninho.toml` pede; `None` segue o padrão.
     pub php_wanted: Option<String>,
+    /// Node em uso; `None` se não há nenhum instalado ou o pedido não existe.
+    pub node: Option<String>,
+    pub node_wanted: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -200,6 +205,8 @@ impl Engine {
                 kind: p.kind,
                 php: self.php.by_project.get(&p.name).cloned(),
                 php_wanted: p.php_wanted.clone(),
+                node: self.node_for(p),
+                node_wanted: p.node_wanted.clone(),
             })
             .collect();
         let specs = self.specs.clone();
@@ -227,6 +234,7 @@ impl Engine {
                 .map(|t| (t.to_string(), self.layout.installed_versions(t)))
                 .collect(),
             php_default: self.php.default.clone(),
+            node_default: self.layout.pick_version("node", None),
             warnings: self
                 .warnings
                 .iter()
@@ -239,20 +247,43 @@ impl Engine {
     /// Fixa a versão de PHP de um projeto (`None` volta ao padrão) e
     /// recarrega. Só aceita versões instaladas.
     pub fn set_project_php(&mut self, name: &str, version: Option<&str>) -> Result<Vec<String>> {
+        self.set_project_version(name, "php", "PHP", version)?;
+        Ok(self.reload())
+    }
+
+    /// Fixa a versão do Node de um projeto (`None` volta ao padrão).
+    /// O Node não é um serviço: só muda o terminal do projeto.
+    pub fn set_project_node(&mut self, name: &str, version: Option<&str>) -> Result<()> {
+        self.set_project_version(name, "node", "Node", version)
+    }
+
+    fn set_project_version(
+        &mut self,
+        name: &str,
+        tool: &str,
+        label: &str,
+        version: Option<&str>,
+    ) -> Result<()> {
         self.refresh();
-        let path = self
-            .projects
-            .iter()
-            .find(|p| p.name == name)
-            .map(|p| p.path.clone())
-            .ok_or_else(|| Error::Other(format!("Projeto {name} não encontrado.")))?;
+        let path = self.project(name)?.path.clone();
         if let Some(v) = version {
-            if !self.layout.installed_versions("php").iter().any(|i| i == v) {
-                return Err(Error::Other(format!("PHP {v} não está instalado.")));
+            if !self.layout.installed_versions(tool).iter().any(|i| i == v) {
+                return Err(Error::Other(format!("{label} {v} não está instalado.")));
             }
         }
-        project::set_php(&path, version)?;
-        Ok(self.reload())
+        project::set_version(&path, tool, version)
+    }
+
+    fn project(&self, name: &str) -> Result<&Project> {
+        self.projects
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| Error::Other(format!("Projeto {name} não encontrado.")))
+    }
+
+    /// Node do projeto: o pedido (se instalado) ou o mais novo.
+    fn node_for(&self, p: &Project) -> Option<String> {
+        self.layout.pick_version("node", p.node_wanted.as_deref())
     }
 
     /// Pasta da versão padrão do PHP (para o Composer usar o PHP do Ninho).
@@ -263,19 +294,31 @@ impl Engine {
             .map(|v| self.layout.tool_dir("php", v))
     }
 
-    /// Abre um terminal na pasta do projeto, com o PHP dele e o cliente
-    /// do MySQL na frente do PATH.
+    /// Abre um terminal na pasta do projeto, com o PHP e o Node dele e o
+    /// cliente do MySQL na frente do PATH.
     pub fn open_terminal(&mut self, name: &str) -> Result<()> {
         self.refresh();
-        let p = self
-            .projects
-            .iter()
-            .find(|p| p.name == name)
-            .ok_or_else(|| Error::Other(format!("Projeto {name} não encontrado.")))?;
+        let p = self.project(name)?;
         let php = self.php.by_project.get(name).cloned();
+        let node = self.node_for(p);
+        if let (Some(w), None) = (&p.node_wanted, &node) {
+            return Err(Error::Other(format!(
+                "{name} pede Node {w}, que não está instalado em bin/node/."
+            )));
+        }
         let mut path = Vec::new();
+        let mut env = Vec::new();
+        let mut title = name.to_string();
         if let Some(v) = &php {
             path.push(self.layout.tool_dir("php", v));
+            title.push_str(&format!(" - PHP {v}"));
+        }
+        if let Some(v) = &node {
+            let dir = self.layout.tool_dir("node", v);
+            // Globais do npm (`npm i -g`) separados por versão, como no nvm.
+            env.push(("NPM_CONFIG_PREFIX".to_string(), dir.clone().into_os_string()));
+            path.push(dir);
+            title.push_str(&format!(" - Node {v}"));
         }
         if let Some(v) = self
             .layout
@@ -283,13 +326,10 @@ impl Engine {
         {
             path.extend(terminal::bin_dir(&self.layout.tool_dir("mysql", &v)));
         }
-        let title = match &php {
-            Some(v) => format!("{name} - PHP {v}"),
-            None => name.to_string(),
-        };
         let shell = Shell {
             cwd: p.path.clone(),
             path,
+            env,
             title,
         };
         terminal::open(&self.layout, &shell)
@@ -591,6 +631,37 @@ mod tests {
 
         assert!(e.set_project_php("site", Some("5.6")).is_err());
         assert!(e.set_project_php("nao-existe", None).is_err());
+    }
+
+    #[test]
+    fn troca_node_do_projeto() {
+        let (dir, mut e) = engine();
+        let site = dir.path().join("www/site");
+        fs::create_dir_all(&site).unwrap();
+        fs::write(site.join(".ninho.toml"), "php = \"7.4.33\"\n").unwrap();
+
+        // Sem Node no Ninho: nada a escolher.
+        assert_eq!(e.snapshot().projects[0].node, None);
+
+        for v in ["14.21.3", "12.22.12"] {
+            fs::create_dir_all(dir.path().join("bin/node").join(v)).unwrap();
+        }
+        let snap = e.snapshot();
+        assert_eq!(snap.node_default.as_deref(), Some("14.21.3"));
+        assert_eq!(snap.projects[0].node.as_deref(), Some("14.21.3"));
+
+        e.set_project_node("site", Some("12.22.12")).unwrap();
+        let p = &e.snapshot().projects[0];
+        assert_eq!(p.node.as_deref(), Some("12.22.12"));
+        assert_eq!(p.php_wanted.as_deref(), Some("7.4.33"), "o php continua lá");
+
+        // Prefixo no .ninho.toml escrito à mão.
+        fs::write(site.join(".ninho.toml"), "node = \"14\"\n").unwrap();
+        assert_eq!(e.snapshot().projects[0].node.as_deref(), Some("14.21.3"));
+
+        e.set_project_node("site", None).unwrap();
+        assert!(!site.join(".ninho.toml").exists());
+        assert!(e.set_project_node("site", Some("16.0.0")).is_err());
     }
 
     #[test]
