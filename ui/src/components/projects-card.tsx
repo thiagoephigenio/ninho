@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { FolderIcon, GlobeIcon, PlusIcon } from "lucide-react"
+import { FolderIcon, GlobeIcon, PlusIcon, TerminalIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { openPath, openUrl } from "@/hooks/use-ninho"
+import { openPath, openTerminal, openUrl } from "@/hooks/use-ninho"
 import { api, KIND_LABEL, type ProjectView, type Snapshot, type Template } from "@/lib/api"
 
 const TEMPLATES: { value: Template; label: string }[] = [
@@ -79,6 +79,9 @@ function ProjectItem({
         </Button>
         <Button size="sm" variant="outline" onClick={() => openPath(p.path)}>
           <FolderIcon /> Pasta
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => openTerminal(p.name)}>
+          <TerminalIcon /> Terminal
         </Button>
       </div>
     </div>

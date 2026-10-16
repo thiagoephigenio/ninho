@@ -55,6 +55,9 @@ export function useNinho() {
 export function openPath(path: string) {
   api.openPath(path).catch((e) => toast.error(String(e)))
 }
+export function openTerminal(name: string) {
+  api.openTerminal(name).catch((e) => toast.error(String(e)))
+}
 export function openUrl(url: string) {
   api.openUrl(url).catch((e) => toast.error(String(e)))
 }

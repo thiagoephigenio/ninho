@@ -10,6 +10,7 @@ use crate::layout::{exe, first_existing, Layout};
 use crate::php::{self, PhpPlan};
 use crate::project::{self, Project, ProjectKind};
 use crate::services::{Aux, ServiceSpec, Status, Supervisor};
+use crate::terminal::{self, Shell};
 use crate::{fwd, hosts, vhost, Error, Result};
 
 pub const TOOLS: [&str; 5] = ["nginx", "apache", "php", "mysql", "mailpit"];
@@ -260,6 +261,38 @@ impl Engine {
             .default
             .as_ref()
             .map(|v| self.layout.tool_dir("php", v))
+    }
+
+    /// Abre um terminal na pasta do projeto, com o PHP dele e o cliente
+    /// do MySQL na frente do PATH.
+    pub fn open_terminal(&mut self, name: &str) -> Result<()> {
+        self.refresh();
+        let p = self
+            .projects
+            .iter()
+            .find(|p| p.name == name)
+            .ok_or_else(|| Error::Other(format!("Projeto {name} não encontrado.")))?;
+        let php = self.php.by_project.get(name).cloned();
+        let mut path = Vec::new();
+        if let Some(v) = &php {
+            path.push(self.layout.tool_dir("php", v));
+        }
+        if let Some(v) = self
+            .layout
+            .pick_version("mysql", self.config.mysql.version.as_deref())
+        {
+            path.extend(terminal::bin_dir(&self.layout.tool_dir("mysql", &v)));
+        }
+        let title = match &php {
+            Some(v) => format!("{name} - PHP {v}"),
+            None => name.to_string(),
+        };
+        let shell = Shell {
+            cwd: p.path.clone(),
+            path,
+            title,
+        };
+        terminal::open(&self.layout, &shell)
     }
 
     // ------------------------------------------------------------ interno

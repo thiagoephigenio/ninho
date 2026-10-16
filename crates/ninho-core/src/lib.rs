@@ -10,6 +10,7 @@ pub mod layout;
 pub mod php;
 pub mod project;
 pub mod services;
+pub mod terminal;
 pub mod vhost;
 
 pub use config::{Config, WebServer};

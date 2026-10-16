@@ -89,6 +89,11 @@ async fn set_project_php(
 }
 
 #[tauri::command]
+async fn open_terminal(state: State<'_, Shared>, name: String) -> Result<(), String> {
+    with_engine(&state, move |e| e.open_terminal(&name).map_err(|e| e.to_string())).await?
+}
+
+#[tauri::command]
 fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("Só abro endereços http(s).".into());
@@ -188,6 +193,7 @@ fn main() {
             reload,
             create_project,
             set_project_php,
+            open_terminal,
             open_url,
             open_path,
         ])

@@ -60,6 +60,8 @@ export const api = {
   /** `null` volta o projeto para o PHP padrão. */
   setProjectPhp: (name: string, version: string | null) =>
     invoke<Errors>("set_project_php", { name, version }),
+  /** Terminal na pasta do projeto, com o PHP dele no PATH. */
+  openTerminal: (name: string) => invoke<void>("open_terminal", { name }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   openPath: (path: string) => invoke<void>("open_path", { path }),
 }
