@@ -14,6 +14,9 @@ pub struct Project {
     pub php_wanted: Option<String>,
     /// Versão do Node pedida pelo projeto, se houver.
     pub node_wanted: Option<String>,
+    /// Porta extra só deste projeto (`http://localhost:<porta>`), além do
+    /// domínio na porta comum.
+    pub port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -33,6 +36,7 @@ pub enum ProjectKind {
 pub struct ProjectOverrides {
     pub php: Option<String>,
     pub node: Option<String>,
+    pub port: Option<u16>,
     pub docroot: Option<String>,
     pub domain: Option<String>,
 }
@@ -78,6 +82,7 @@ fn load(path: &Path, name: &str, tld: &str) -> Project {
         kind: detect_kind(path),
         php_wanted: ov.php,
         node_wanted: ov.node,
+        port: ov.port,
     }
 }
 
@@ -148,9 +153,20 @@ pub fn valid_new_name(name: &str) -> bool {
 }
 
 /// Grava (ou remove, com `None`) a linha `<key> = "..."` (`php`, `node`)
-/// do `.ninho.toml` do projeto. O resto do arquivo, inclusive comentários,
-/// fica como está; se ele sobrar vazio, é apagado.
+/// do `.ninho.toml` do projeto.
 pub fn set_version(path: &Path, key: &str, version: Option<&str>) -> crate::Result<()> {
+    set_value(path, key, version.map(|v| format!("\"{v}\"")))
+}
+
+/// Grava (ou remove, com `None`) a linha `port = ...` do `.ninho.toml`.
+pub fn set_port(path: &Path, port: Option<u16>) -> crate::Result<()> {
+    set_value(path, "port", port.map(|p| p.to_string()))
+}
+
+/// Grava `<key> = <value>` (já em TOML) no topo do `.ninho.toml`, ou
+/// remove a chave com `None`. O resto do arquivo, inclusive comentários,
+/// fica como está; se ele sobrar vazio, é apagado.
+fn set_value(path: &Path, key: &str, value: Option<String>) -> crate::Result<()> {
     use crate::Error;
     let file = path.join(".ninho.toml");
     let old = match std::fs::read_to_string(&file) {
@@ -164,8 +180,8 @@ pub fn set_version(path: &Path, key: &str, version: Option<&str>) -> crate::Resu
             .is_some_and(|rest| rest.trim_start().starts_with('='))
     };
     let mut lines: Vec<String> = Vec::new();
-    if let Some(v) = version {
-        lines.push(format!("{key} = \"{v}\""));
+    if let Some(v) = value {
+        lines.push(format!("{key} = {v}"));
     }
     lines.extend(old.lines().filter(|l| !is_key(l)).map(String::from));
 
@@ -295,13 +311,14 @@ mod tests {
         fs::create_dir_all(p.join("htdocs")).unwrap();
         fs::write(
             p.join(".ninho.toml"),
-            "php = \"7.4\"\ndocroot = \"htdocs\"\ndomain = \"antigo.test\"\n",
+            "php = \"7.4\"\nport = 9090\ndocroot = \"htdocs\"\ndomain = \"antigo.test\"\n",
         )
         .unwrap();
         let ps = discover(dir.path(), "test");
         assert_eq!(ps[0].php_wanted.as_deref(), Some("7.4"));
         assert!(ps[0].docroot.ends_with("htdocs"));
         assert_eq!(ps[0].domain, "antigo.test");
+        assert_eq!(ps[0].port, Some(9090));
     }
 
     #[test]

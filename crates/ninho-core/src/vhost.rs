@@ -50,6 +50,7 @@ http {{
     # http://localhost lista os projetos
     server {{
         listen {http_port} default_server;
+        listen [::]:{http_port} default_server;
         server_name localhost;
         root "{www}";
         autoindex on;
@@ -83,11 +84,17 @@ pub fn nginx_site(project: &Project, http_port: u16, fastcgi_port: Option<u16>, 
         ),
         None => ("=404", String::new()),
     };
+    // Único server nessa porta: atende localhost, IP da rede etc.
+    let extra = project
+        .port
+        .map(|p| format!("    listen {p};\n    listen [::]:{p};\n"))
+        .unwrap_or_default();
     format!(
         r#"# {name} — gerado pelo Ninho
 server {{
     listen {http_port};
-    server_name {domain} *.{domain};
+    listen [::]:{http_port};
+{extra}    server_name {domain} *.{domain};
     root "{root}";
     index index.php index.html index.htm;
     charset utf-8;
@@ -157,7 +164,8 @@ pub const MIME_TYPES_NGINX: &str = r#"types {
 
 // ---------------------------------------------------------------- Apache
 
-pub fn apache_main(p: &Paths, apache_dir: &Path, http_port: u16) -> String {
+/// `extra_ports`: portas próprias de projetos (`port` no `.ninho.toml`).
+pub fn apache_main(p: &Paths, apache_dir: &Path, http_port: u16, extra_ports: &[u16]) -> String {
     let server_root = fwd(apache_dir);
     let etc = fwd(&p.etc.join("apache"));
     let data = fwd(p.data);
@@ -175,11 +183,14 @@ pub fn apache_main(p: &Paths, apache_dir: &Path, http_port: u16) -> String {
         .iter()
         .map(|m| format!("LoadModule {m}_module modules/mod_{m}.so\n"))
         .collect();
+    let listen: String = std::iter::once(http_port)
+        .chain(extra_ports.iter().copied())
+        .map(|port| format!("Listen {port}\n"))
+        .collect();
     format!(
         r#"# Gerado pelo Ninho. Alterações aqui são sobrescritas.
 ServerRoot "{server_root}"
-Listen {http_port}
-{load}
+{listen}{load}
 ServerName localhost
 PidFile "{data}/apache.pid"
 ErrorLog "{logs}/apache-error.log"
@@ -219,9 +230,10 @@ pub fn apache_site(project: &Project, http_port: u16, fastcgi_port: Option<u16>)
             )
         })
         .unwrap_or_default();
+    let extra = project.port.map(|p| format!(" *:{p}")).unwrap_or_default();
     format!(
         r#"# {name} — gerado pelo Ninho
-<VirtualHost *:{http_port}>
+<VirtualHost *:{http_port}{extra}>
     ServerName {domain}
     ServerAlias *.{domain}
     DocumentRoot "{root}"
@@ -260,6 +272,7 @@ mod tests {
             kind: ProjectKind::Laravel,
             php_wanted: None,
             node_wanted: None,
+            port: None,
         }
     }
 
@@ -276,6 +289,8 @@ mod tests {
     fn nginx_sem_php() {
         let s = nginx_site(&loja(), 8080, None, Path::new("/n/etc"));
         assert!(s.contains("listen 8080;"));
+        // O hosts também aponta o domínio para ::1.
+        assert!(s.contains("listen [::]:8080;"));
         assert!(!s.contains("fastcgi_pass"));
         assert!(s.contains("try_files $uri $uri/ =404;"));
     }
@@ -285,6 +300,29 @@ mod tests {
         let s = apache_site(&loja(), 80, Some(9100));
         assert!(s.contains("ServerName loja.test"));
         assert!(s.contains("proxy:fcgi://127.0.0.1:9100"));
+    }
+
+    #[test]
+    fn porta_propria_do_projeto() {
+        let p = Project { port: Some(9090), ..loja() };
+        let s = nginx_site(&p, 80, Some(9100), Path::new("/n/etc"));
+        assert!(s.contains("listen 80;"));
+        assert!(s.contains("listen 9090;"));
+        assert!(s.contains("listen [::]:9090;"));
+
+        let s = apache_site(&p, 80, Some(9100));
+        assert!(s.contains("<VirtualHost *:80 *:9090>"), "{s}");
+        let paths = Paths {
+            www: Path::new("/n/www"),
+            etc: Path::new("/n/etc"),
+            data: Path::new("/n/data"),
+            logs: Path::new("/n/logs"),
+        };
+        let m = apache_main(&paths, Path::new("/n/bin/apache"), 80, &[9090]);
+        assert!(m.contains("Listen 80\nListen 9090\n"), "{m}");
+
+        // Sem porta própria, nada muda.
+        assert!(!nginx_site(&loja(), 80, None, Path::new("/n/etc")).contains("9090"));
     }
 
     #[test]

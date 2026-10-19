@@ -9,6 +9,8 @@ O que ele já faz melhor que o Laragon:
 - **PHP por projeto.** Um `.ninho.toml` no projeto com `php = "7.4"` e aquele
   site roda no PHP 7.4, enquanto os outros seguem no padrão. Cada versão em uso
   sobe seu próprio `php-cgi`.
+- **Clonar do Git** direto para `www/` (usa o Git instalado, inclusive o login
+  dos repositórios privados).
 - **Node por projeto**, do mesmo jeito (`node = "14"`). O botão *Terminal* do
   projeto abre um console com o PHP e o Node dele no PATH.
 - **Configuração em texto** (`ninho.toml`) que dá para versionar.
@@ -108,6 +110,7 @@ ui_port = 8025
 ```toml
 php = "7.4"               # versão de PHP só deste projeto
 node = "14"               # versão do Node no terminal do projeto
+port = 9090               # também abre em http://localhost:9090
 docroot = "htdocs"        # padrão: public/ se existir, senão a raiz
 domain = "antigo.test"
 ```

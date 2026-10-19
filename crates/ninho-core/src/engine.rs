@@ -56,6 +56,9 @@ pub struct ProjectView {
     /// Node em uso; `None` se não há nenhum instalado ou o pedido não existe.
     pub node: Option<String>,
     pub node_wanted: Option<String>,
+    /// Porta própria do projeto, se houver, e o endereço nela.
+    pub port: Option<u16>,
+    pub port_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -104,6 +107,13 @@ impl Engine {
             self.config.php.fastcgi_base_port,
         );
         warnings.extend(self.php.warnings.clone());
+        for p in &self.projects {
+            if let Some(port) = p.port {
+                if let Err(e) = self.check_port(&p.name, port) {
+                    warnings.push(e.to_string());
+                }
+            }
+        }
         self.specs = self.build_specs();
         self.warnings = warnings;
     }
@@ -207,6 +217,8 @@ impl Engine {
                 php_wanted: p.php_wanted.clone(),
                 node: self.node_for(p),
                 node_wanted: p.node_wanted.clone(),
+                port: p.port,
+                port_url: p.port.map(|port| format!("http://localhost:{port}")),
             })
             .collect();
         let specs = self.specs.clone();
@@ -272,6 +284,49 @@ impl Engine {
             }
         }
         project::set_version(&path, tool, version)
+    }
+
+    /// Dá ao projeto uma porta só dele (`None` tira) e recarrega.
+    pub fn set_project_port(&mut self, name: &str, port: Option<u16>) -> Result<Vec<String>> {
+        self.refresh();
+        let path = self.project(name)?.path.clone();
+        if let Some(p) = port {
+            self.check_port(name, p)?;
+        }
+        project::set_port(&path, port)?;
+        Ok(self.reload())
+    }
+
+    /// A porta não pode ser de outro serviço do Ninho nem de outro projeto.
+    fn check_port(&self, name: &str, port: u16) -> Result<()> {
+        let c = &self.config;
+        let mut taken = vec![(c.web.http_port, "do servidor web".to_string())];
+        if c.mysql.enabled {
+            taken.push((c.mysql.port, "do MySQL".into()));
+        }
+        if c.mailpit.enabled {
+            taken.push((c.mailpit.smtp_port, "do SMTP do Mailpit".into()));
+            taken.push((c.mailpit.ui_port, "do Mailpit".into()));
+        }
+        // Cada versão instalada tem uma porta FastCGI reservada.
+        let php_count = self.layout.installed_versions("php").len() as u16;
+        for i in 0..php_count {
+            taken.push((c.php.fastcgi_base_port + i, "do PHP".into()));
+        }
+        for p in &self.projects {
+            if p.name != name {
+                if let Some(other) = p.port {
+                    taken.push((other, format!("do projeto {}", p.name)));
+                }
+            }
+        }
+        match taken.into_iter().find(|(t, _)| *t == port) {
+            Some((_, who)) => Err(Error::Other(format!(
+                "{name}: a porta {port} já é {who}."
+            ))),
+            None if port == 0 => Err(Error::Other("A porta 0 não vale.".into())),
+            None => Ok(()),
+        }
     }
 
     fn project(&self, name: &str) -> Result<&Project> {
@@ -377,7 +432,9 @@ impl Engine {
             .pick_version("apache", self.config.web.version.as_deref())
             .map(|v| self.layout.tool_dir("apache", &v))
             .unwrap_or_else(|| self.layout.bin().join("apache"));
-        write(&apache.join("httpd.conf"), &vhost::apache_main(&paths, &apache_dir, port))?;
+        let extra: Vec<u16> = self.projects.iter().filter_map(|p| p.port).collect();
+        let main = vhost::apache_main(&paths, &apache_dir, port, &extra);
+        write(&apache.join("httpd.conf"), &main)?;
         write(&apache.join("mime.types"), &vhost::mime_types_apache())?;
         clear_dir(&apache.join("sites"))?;
         for p in &self.projects {
@@ -662,6 +719,43 @@ mod tests {
         e.set_project_node("site", None).unwrap();
         assert!(!site.join(".ninho.toml").exists());
         assert!(e.set_project_node("site", Some("16.0.0")).is_err());
+    }
+
+    #[test]
+    fn porta_por_projeto() {
+        let (dir, mut e) = engine();
+        let www = dir.path().join("www");
+        for p in ["x", "y"] {
+            fs::create_dir_all(www.join(p)).unwrap();
+            fs::write(www.join(p).join("index.php"), "").unwrap();
+        }
+
+        e.set_project_port("x", Some(9090)).unwrap();
+        let snap = e.snapshot();
+        assert_eq!(snap.projects[0].port, Some(9090));
+        assert_eq!(snap.projects[0].port_url.as_deref(), Some("http://localhost:9090"));
+        let conf = fs::read_to_string(dir.path().join("etc/nginx/sites/x.conf")).unwrap();
+        assert!(conf.contains("listen 9090;"), "{conf}");
+        let httpd = fs::read_to_string(dir.path().join("etc/apache/httpd.conf")).unwrap();
+        assert!(httpd.contains("Listen 9090"), "{httpd}");
+
+        // Portas ocupadas: outro projeto, servidor web, MySQL, PHP.
+        let erro = e.set_project_port("y", Some(9090)).unwrap_err().to_string();
+        assert!(erro.contains("do projeto x"), "{erro}");
+        for porta in [80, 3306, 9100, 0] {
+            assert!(e.set_project_port("y", Some(porta)).is_err(), "{porta}");
+        }
+        e.set_project_port("y", Some(9091)).unwrap();
+        // Mudar a porta do próprio projeto não conflita com ela mesma.
+        e.set_project_port("y", Some(9091)).unwrap();
+
+        // Conflito escrito à mão vira aviso.
+        fs::write(www.join("y/.ninho.toml"), "port = 9090\n").unwrap();
+        assert!(e.snapshot().warnings.iter().any(|w| w.contains("9090")));
+
+        e.set_project_port("x", None).unwrap();
+        assert!(!www.join("x/.ninho.toml").exists());
+        assert_eq!(e.snapshot().projects[0].port, None);
     }
 
     #[test]

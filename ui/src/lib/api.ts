@@ -34,6 +34,10 @@ export interface ProjectView {
   /** Node em uso; null se não há nenhum em bin/node/ ou o pedido não existe. */
   node: string | null
   node_wanted: string | null
+  /** Porta só deste projeto, além do domínio. */
+  port: number | null
+  /** `http://localhost:<port>`, quando há porta própria. */
+  port_url: string | null
 }
 
 export interface Snapshot {
@@ -62,12 +66,18 @@ export const api = {
   reload: () => invoke<Errors>("reload"),
   createProject: (name: string, template: Template) =>
     invoke<Errors>("create_project", { name, template }),
+  cloneProject: (url: string, name: string) => invoke<Errors>("clone_project", { url, name }),
+  /** Versão do Git instalado; null se não houver. */
+  gitVersion: () => invoke<string | null>("git_version"),
   /** `null` volta o projeto para o PHP padrão. */
   setProjectPhp: (name: string, version: string | null) =>
     invoke<Errors>("set_project_php", { name, version }),
   /** `null` volta o projeto para o Node padrão. */
   setProjectNode: (name: string, version: string | null) =>
     invoke<void>("set_project_node", { name, version }),
+  /** `null` tira a porta própria do projeto. */
+  setProjectPort: (name: string, port: number | null) =>
+    invoke<Errors>("set_project_port", { name, port }),
   /** Terminal na pasta do projeto, com o PHP dele no PATH. */
   openTerminal: (name: string) => invoke<void>("open_terminal", { name }),
   openUrl: (url: string) => invoke<void>("open_url", { url }),

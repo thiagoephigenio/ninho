@@ -157,8 +157,7 @@ impl Supervisor {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        let _ = r.child.kill();
-        let _ = r.child.wait();
+        kill_tree(&mut r.child);
     }
 
     pub fn stop_all(&mut self) {
@@ -195,6 +194,26 @@ fn command(program: &Path, args: &[String], env: &[(String, String)]) -> Command
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd
+}
+
+/// Mata o processo e os filhos dele. No Windows os workers do nginx herdam
+/// o socket da porta 80: matar só o processo principal deixa um worker
+/// órfão respondendo com a configuração antiga.
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn log_file(path: &Path) -> Result<std::fs::File> {
@@ -264,5 +283,51 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = spec(dir.path(), "/nao/existe", &[]);
         assert_eq!(Supervisor::new().status(&s), Status::Missing);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests_windows {
+    use super::*;
+
+    fn alive(pid: u32) -> bool {
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+    }
+
+    /// PID do primeiro filho de `parent` (o ping lançado pelo cmd).
+    fn child_of(parent: u32) -> Option<u32> {
+        let out = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("(Get-CimInstance Win32_Process -Filter 'ParentProcessId={parent}').ProcessId"),
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.trim().parse().ok())
+    }
+
+    #[test]
+    fn derruba_os_filhos_junto() {
+        let mut child = Command::new("cmd")
+            .args(["/c", "ping -n 60 127.0.0.1 >nul"])
+            .spawn()
+            .unwrap();
+        let mut grandchild = None;
+        for _ in 0..50 {
+            grandchild = child_of(child.id());
+            if grandchild.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let grandchild = grandchild.expect("o cmd não lançou o ping");
+
+        kill_tree(&mut child);
+        assert!(!alive(grandchild), "o processo filho ficou órfão");
     }
 }

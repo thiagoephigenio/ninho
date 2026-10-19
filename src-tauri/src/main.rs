@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use ninho_core::git;
 use ninho_core::project::{self, Template};
 use ninho_core::{Engine, Layout, Snapshot};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
@@ -75,6 +76,29 @@ async fn create_project(
     with_engine(&state, |e| e.reload()).await
 }
 
+#[tauri::command]
+async fn clone_project(
+    state: State<'_, Shared>,
+    url: String,
+    name: String,
+) -> Result<Vec<String>, String> {
+    // O clone pode levar minutos: a trava só é usada antes e depois.
+    let www = with_engine(&state, |e| e.layout.www()).await?;
+    tauri::async_runtime::spawn_blocking(move || git::clone(&www, &url, &name))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    with_engine(&state, |e| e.reload()).await
+}
+
+/// Versão do Git instalado; `None` se não houver.
+#[tauri::command]
+async fn git_version() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(git::version)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// `version: None` volta o projeto para o PHP padrão.
 #[tauri::command]
 async fn set_project_php(
@@ -97,6 +121,19 @@ async fn set_project_node(
 ) -> Result<(), String> {
     with_engine(&state, move |e| {
         e.set_project_node(&name, version.as_deref()).map_err(|e| e.to_string())
+    })
+    .await?
+}
+
+/// `port: None` tira a porta própria do projeto.
+#[tauri::command]
+async fn set_project_port(
+    state: State<'_, Shared>,
+    name: String,
+    port: Option<u16>,
+) -> Result<Vec<String>, String> {
+    with_engine(&state, move |e| {
+        e.set_project_port(&name, port).map_err(|e| e.to_string())
     })
     .await?
 }
@@ -205,8 +242,11 @@ fn main() {
             stop_service,
             reload,
             create_project,
+            clone_project,
+            git_version,
             set_project_php,
             set_project_node,
+            set_project_port,
             open_terminal,
             open_url,
             open_path,

@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod engine;
+pub mod git;
 pub mod hosts;
 pub mod layout;
 pub mod php;
