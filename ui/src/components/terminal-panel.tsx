@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react"
-import { CopyIcon, PanelBottomCloseIcon, PlusIcon, TerminalIcon, Trash2Icon, XIcon } from "lucide-react"
+import { Fragment, useEffect, useRef, useState } from "react"
+import { ChevronDownIcon, CopyIcon, PanelBottomCloseIcon, PlusIcon, TerminalIcon, Trash2Icon, XIcon } from "lucide-react"
 import { useTheme } from "next-themes"
 import "@xterm/xterm/css/xterm.css"
 
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
+import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Snapshot } from "@/lib/api"
 import { terminals, THEMES, useTerminals, type Tab } from "@/lib/terminals"
@@ -75,33 +76,37 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
     const p = snapshot?.projects.find((p) => p.name === tab.project)
     const php = tab.project ? p?.php : snapshot?.php_default
     const node = tab.project ? p?.node : snapshot?.node_default
-    return [php && `PHP ${php}`, node && `Node ${node}`].filter(Boolean).join(" · ")
+    return [php && `PHP ${php}`, node && `Node ${node}`].filter((v): v is string => !!v)
   }
+  const env = activeTab ? versions(activeTab) : []
 
   // Escondido em vez de desmontado: os shells continuam rodando.
   return (
     <section
-      className={open ? "relative flex shrink-0 flex-col border-t bg-background" : "hidden"}
+      className={open ? "relative flex shrink-0 flex-col border-t bg-terminal text-terminal-foreground" : "hidden"}
       style={{ height }}
       aria-label="Terminal"
     >
       <div
-        className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize hover:bg-primary/20"
+        className="grid h-1.5 shrink-0 cursor-row-resize place-items-center bg-card before:h-[3px] before:w-8 before:rounded-full before:bg-input hover:before:bg-ring"
         onPointerDown={startResize}
+        aria-hidden="true"
       />
-      <div className="flex items-center gap-1 border-b px-2 py-1">
-        <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="tablist">
+      <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-card pr-2 pl-3 text-foreground">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="tablist">
           {tabs.map((t) => (
             <div
               key={t.key}
               role="tab"
               aria-selected={t.key === active}
-              title={versions(t)}
+              title={versions(t).join(" · ")}
               onClick={() => terminals.select(t.key)}
               onAuxClick={(e) => e.button === 1 && terminals.close(t.key)}
               className={
-                "group flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md py-1 pr-1 pl-2 text-xs " +
-                (t.key === active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60")
+                "group flex h-[30px] shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border pr-1.5 pl-2.5 text-[13px] font-medium " +
+                (t.key === active
+                  ? "border-border bg-muted text-foreground"
+                  : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground")
               }
             >
               <TerminalIcon className="size-3.5" />
@@ -109,28 +114,47 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
               <button
                 type="button"
                 aria-label={`Fechar ${label(t)}`}
-                className="rounded p-0.5 opacity-0 group-hover:opacity-100 group-aria-selected:opacity-100 hover:bg-foreground/10"
+                className="grid size-[18px] place-items-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 group-aria-selected:opacity-100 hover:bg-border hover:text-foreground"
                 onClick={(e) => {
                   e.stopPropagation()
                   terminals.close(t.key)
                 }}
               >
-                <XIcon className="size-3" />
+                <XIcon className="size-3.5" />
               </button>
             </div>
           ))}
+          <Action label="Novo terminal" onClick={() => terminals.open(activeTab?.project ?? null)}>
+            <PlusIcon />
+          </Action>
         </div>
 
-        {activeTab && <span className="hidden truncate text-xs text-muted-foreground md:block">{versions(activeTab)}</span>}
+        {env.length > 0 && (
+          <div
+            className="hidden items-center gap-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground md:flex"
+            title="Versões usadas por este terminal"
+          >
+            {env.map((v, i) => (
+              <Fragment key={v}>
+                {i > 0 && <span>·</span>}
+                <b className="font-medium text-foreground">{v}</b>
+              </Fragment>
+            ))}
+          </div>
+        )}
+        <Separator orientation="vertical" className="h-5! self-center" />
 
-        <Action label="Novo terminal" onClick={() => terminals.open(activeTab?.project ?? null)}>
-          <PlusIcon />
-        </Action>
         <Select
           value={null}
           onValueChange={(v) => v && terminals.open(v === ROOT ? null : (v as string))}
         >
-          <SelectTrigger size="sm" aria-label="Novo terminal em…" className="h-7 border-none px-1 shadow-none" />
+          <SelectTrigger
+            aria-label="Novo terminal em…"
+            title="Novo terminal em…"
+            className="size-8 justify-center rounded-sm border-none bg-transparent p-0 shadow-none hover:bg-muted [&>svg:last-child]:hidden"
+          >
+            <ChevronDownIcon className="size-3.5" />
+          </SelectTrigger>
           <SelectContent alignItemWithTrigger={false} align="end">
             <SelectItem value={ROOT}>Ninho (raiz)</SelectItem>
             {snapshot?.projects.map((p) => (
@@ -151,7 +175,7 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
         </Action>
       </div>
 
-      <div className="min-h-0 flex-1 py-1 pl-2" style={{ background: THEMES[mode].background }}>
+      <div className="min-h-0 flex-1 py-3 pl-4" style={{ background: THEMES[mode].background }}>
         {tabs.map((t) => (
           <TerminalView key={t.key} tab={t.key} visible={t.key === active} />
         ))}

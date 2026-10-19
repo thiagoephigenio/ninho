@@ -26,52 +26,57 @@ interface Session {
   id: Promise<number | null>
 }
 
+// Cores dos tokens terminal, terminal-path (azul), terminal-command (âmbar),
+// success-foreground e destructive do design system.
 export const THEMES: Record<"light" | "dark", ITheme> = {
   light: {
     background: "#ffffff",
-    foreground: "#1f1f1f",
-    cursor: "#1f1f1f",
-    selectionBackground: "#add6ff",
+    foreground: "#18181b",
+    cursor: "#18181b",
+    selectionBackground: "#e4e4e7",
     black: "#000000",
-    red: "#cd3131",
-    green: "#107c10",
-    yellow: "#949800",
-    blue: "#0451a5",
+    red: "#dc2626",
+    green: "#15803d",
+    yellow: "#a16207",
+    blue: "#1d4ed8",
     magenta: "#bc05bc",
     cyan: "#0598bc",
-    white: "#555555",
-    brightBlack: "#666666",
-    brightRed: "#cd3131",
-    brightGreen: "#14ce14",
-    brightYellow: "#b5ba00",
-    brightBlue: "#0451a5",
+    white: "#71717a",
+    brightBlack: "#71717a",
+    brightRed: "#dc2626",
+    brightGreen: "#16a34a",
+    brightYellow: "#a16207",
+    brightBlue: "#1d4ed8",
     brightMagenta: "#bc05bc",
     brightCyan: "#0598bc",
-    brightWhite: "#a5a5a5",
+    brightWhite: "#a1a1aa",
   },
   dark: {
-    background: "#0a0a0a",
-    foreground: "#cccccc",
-    cursor: "#cccccc",
-    selectionBackground: "#264f78",
+    background: "#0c0c0e",
+    foreground: "#e4e4e7",
+    cursor: "#e4e4e7",
+    selectionBackground: "#3f3f46",
     black: "#000000",
-    red: "#cd3131",
-    green: "#0dbc79",
-    yellow: "#e5e510",
-    blue: "#2472c8",
+    red: "#f87171",
+    green: "#4ade80",
+    yellow: "#facc15",
+    blue: "#60a5fa",
     magenta: "#bc3fbc",
     cyan: "#11a8cd",
-    white: "#e5e5e5",
-    brightBlack: "#666666",
-    brightRed: "#f14c4c",
-    brightGreen: "#23d18b",
-    brightYellow: "#f5f543",
-    brightBlue: "#3b8eea",
+    white: "#e4e4e7",
+    brightBlack: "#a1a1aa",
+    brightRed: "#fca5a5",
+    brightGreen: "#86efac",
+    brightYellow: "#fde047",
+    brightBlue: "#93c5fd",
     brightMagenta: "#d670d6",
     brightCyan: "#29b8db",
-    brightWhite: "#e5e5e5",
+    brightWhite: "#fafafa",
   },
 }
+
+// O xterm mede a fonte ao abrir: carrega a Geist Mono antes da primeira aba.
+void document.fonts?.load("13px 'Geist Mono Variable'")
 
 let tabs: Tab[] = []
 let active = null as number | null
@@ -162,8 +167,9 @@ export const terminals = {
     container.appendChild(el)
     const term = new Terminal({
       theme,
-      fontFamily: "'Cascadia Mono', Consolas, 'Courier New', monospace",
+      fontFamily: "'Geist Mono Variable', 'Cascadia Mono', Consolas, monospace",
       fontSize: 13,
+      lineHeight: 1.5,
       cursorBlink: true,
       scrollback: 5000,
     })
