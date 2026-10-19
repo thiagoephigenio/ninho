@@ -1,6 +1,8 @@
 // Sem janela de console no Windows em release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod pty;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +12,10 @@ use ninho_core::{Engine, Layout, Snapshot};
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri::ipc::Channel;
 use tauri_plugin_opener::OpenerExt;
+
+use pty::{TermEvent, Terminals};
 
 type Shared = Arc<Mutex<Engine>>;
 
@@ -143,6 +148,35 @@ async fn open_terminal(state: State<'_, Shared>, name: String) -> Result<(), Str
     with_engine(&state, move |e| e.open_terminal(&name).map_err(|e| e.to_string())).await?
 }
 
+/// Terminal dentro da janela; `name` vazio abre na raiz do Ninho.
+#[tauri::command]
+async fn term_spawn(
+    state: State<'_, Shared>,
+    terminals: State<'_, Terminals>,
+    name: Option<String>,
+    cols: u16,
+    rows: u16,
+    on_event: Channel<TermEvent>,
+) -> Result<u32, String> {
+    let shell = with_engine(&state, move |e| e.shell(name.as_deref()).map_err(|e| e.to_string())).await??;
+    terminals.spawn(&shell, cols, rows, on_event)
+}
+
+#[tauri::command]
+fn term_write(terminals: State<'_, Terminals>, id: u32, data: String) -> Result<(), String> {
+    terminals.write(id, &data)
+}
+
+#[tauri::command]
+fn term_resize(terminals: State<'_, Terminals>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    terminals.resize(id, cols, rows)
+}
+
+#[tauri::command]
+fn term_kill(terminals: State<'_, Terminals>, id: u32) {
+    terminals.kill(id)
+}
+
 #[tauri::command]
 fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -223,6 +257,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(shared)
+        .manage(Terminals::default())
         .setup(|app| {
             setup_tray(app)?;
             Ok(())
@@ -248,6 +283,10 @@ fn main() {
             set_project_node,
             set_project_port,
             open_terminal,
+            term_spawn,
+            term_write,
+            term_resize,
+            term_kill,
             open_url,
             open_path,
         ])
@@ -259,6 +298,7 @@ fn main() {
             // Ao sair, derruba tudo o que o Ninho subiu.
             let shared = app.state::<Shared>();
             shared.lock().unwrap_or_else(|p| p.into_inner()).stop_all();
+            app.state::<Terminals>().kill_all();
         }
     });
 }

@@ -1,13 +1,24 @@
-import { FolderOpenIcon, MoonIcon, PlayIcon, RefreshCwIcon, SquareIcon, SunIcon, TriangleAlertIcon } from "lucide-react"
+import {
+  FolderOpenIcon,
+  MoonIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  SquareIcon,
+  SquareTerminalIcon,
+  SunIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import { useTheme } from "next-themes"
 
 import { ProjectsCard } from "@/components/projects-card"
 import { ServicesCard } from "@/components/services-card"
+import { TerminalPanel } from "@/components/terminal-panel"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { openPath, useNinho } from "@/hooks/use-ninho"
 import { api } from "@/lib/api"
+import { terminals } from "@/lib/terminals"
 
 export default function App() {
   const { snapshot, busy, run } = useNinho()
@@ -15,8 +26,8 @@ export default function App() {
   const total = snapshot?.services.length ?? 0
 
   return (
-    <div className="flex min-h-svh flex-col bg-muted/30">
-      <header className="sticky top-0 z-10 border-b bg-background/80 backdrop-blur">
+    <div className="flex h-svh flex-col bg-muted/30">
+      <header className="shrink-0 border-b bg-background">
         <div className="flex items-center gap-3 px-6 py-3">
           <img src="/icon.png" alt="" className="size-8" />
           <div className="min-w-0 flex-1">
@@ -35,6 +46,12 @@ export default function App() {
               <FolderOpenIcon />
             </TooltipTrigger>
             <TooltipContent>Abrir pasta do Ninho</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger render={<Button variant="ghost" size="icon" onClick={terminals.toggle} />}>
+              <SquareTerminalIcon />
+            </TooltipTrigger>
+            <TooltipContent>Terminal (Ctrl+`)</TooltipContent>
           </Tooltip>
           <ThemeToggle />
 
@@ -61,7 +78,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex flex-1 flex-col gap-4 p-6">
+      <main className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-6">
         {snapshot?.warnings.map((w) => (
           <Alert key={w} className="border-amber-500/40 text-amber-700 dark:text-amber-400">
             <TriangleAlertIcon />
@@ -75,6 +92,8 @@ export default function App() {
           <ProjectsCard snapshot={snapshot} busy={busy} run={run} />
         </div>
       </main>
+
+      <TerminalPanel snapshot={snapshot} />
     </div>
   )
 }

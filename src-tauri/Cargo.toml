@@ -12,5 +12,6 @@ tauri-build = { version = "2", features = [] }
 ninho-core = { path = "../crates/ninho-core" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-opener = "2"
+portable-pty = "0.9"
 serde.workspace = true
 serde_json.workspace = true

@@ -352,18 +352,36 @@ impl Engine {
     /// Abre um terminal na pasta do projeto, com o PHP e o Node dele e o
     /// cliente do MySQL na frente do PATH.
     pub fn open_terminal(&mut self, name: &str) -> Result<()> {
+        let shell = self.shell(Some(name))?;
+        terminal::open(&self.layout, &shell)
+    }
+
+    /// Ambiente de um terminal: na pasta do projeto, com o PHP e o Node
+    /// dele e o cliente do MySQL na frente do PATH. Sem projeto, abre na
+    /// raiz do Ninho com as versões padrão.
+    pub fn shell(&mut self, name: Option<&str>) -> Result<Shell> {
         self.refresh();
-        let p = self.project(name)?;
-        let php = self.php.by_project.get(name).cloned();
-        let node = self.node_for(p);
-        if let (Some(w), None) = (&p.node_wanted, &node) {
-            return Err(Error::Other(format!(
-                "{name} pede Node {w}, que não está instalado em bin/node/."
-            )));
-        }
+        let (cwd, php, node, mut title) = match name {
+            Some(name) => {
+                let p = self.project(name)?;
+                let node = self.node_for(p);
+                if let (Some(w), None) = (&p.node_wanted, &node) {
+                    return Err(Error::Other(format!(
+                        "{name} pede Node {w}, que não está instalado em bin/node/."
+                    )));
+                }
+                let php = self.php.by_project.get(name).cloned();
+                (p.path.clone(), php, node, name.to_string())
+            }
+            None => (
+                self.layout.root.clone(),
+                self.php.default.clone(),
+                self.layout.pick_version("node", None),
+                "Ninho".to_string(),
+            ),
+        };
         let mut path = Vec::new();
         let mut env = Vec::new();
-        let mut title = name.to_string();
         if let Some(v) = &php {
             path.push(self.layout.tool_dir("php", v));
             title.push_str(&format!(" - PHP {v}"));
@@ -381,13 +399,12 @@ impl Engine {
         {
             path.extend(terminal::bin_dir(&self.layout.tool_dir("mysql", &v)));
         }
-        let shell = Shell {
-            cwd: p.path.clone(),
+        Ok(Shell {
+            cwd,
             path,
             env,
             title,
-        };
-        terminal::open(&self.layout, &shell)
+        })
     }
 
     // ------------------------------------------------------------ interno

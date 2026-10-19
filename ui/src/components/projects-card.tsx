@@ -1,5 +1,13 @@
 import { useState } from "react"
-import { FolderIcon, GitBranchIcon, GlobeIcon, PlusIcon, TerminalIcon, TriangleAlertIcon } from "lucide-react"
+import {
+  ExternalLinkIcon,
+  FolderIcon,
+  GitBranchIcon,
+  GlobeIcon,
+  PlusIcon,
+  TerminalIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import { toast } from "sonner"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -9,8 +17,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { openPath, openTerminal, openUrl } from "@/hooks/use-ninho"
 import { api, KIND_LABEL, type ProjectView, type Snapshot, type Template } from "@/lib/api"
+import { terminals } from "@/lib/terminals"
 
 /** Os modelos do Rust e o clone, que tem formulário próprio. */
 type Mode = Template | "git"
@@ -104,9 +114,17 @@ function ProjectItem({
         <Button size="sm" variant="outline" onClick={() => openPath(p.path)}>
           <FolderIcon /> Pasta
         </Button>
-        <Button size="sm" variant="outline" onClick={() => openTerminal(p.name)}>
+        <Button size="sm" variant="outline" onClick={() => terminals.open(p.name)}>
           <TerminalIcon /> Terminal
         </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={<Button size="icon-sm" variant="ghost" aria-label="Terminal externo" onClick={() => openTerminal(p.name)} />}
+          >
+            <ExternalLinkIcon />
+          </TooltipTrigger>
+          <TooltipContent>Abrir o terminal numa janela separada</TooltipContent>
+        </Tooltip>
       </div>
     </div>
   )

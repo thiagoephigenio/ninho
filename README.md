@@ -13,6 +13,9 @@ O que ele já faz melhor que o Laragon:
   dos repositórios privados).
 - **Node por projeto**, do mesmo jeito (`node = "14"`). O botão *Terminal* do
   projeto abre um console com o PHP e o Node dele no PATH.
+- **Terminal dentro da janela**, com abas como no VS Code (Ctrl+`): PowerShell
+  na pasta do projeto, com o PHP e o Node dele. Dá para duplicar a aba ou abrir
+  outra em qualquer projeto; o terminal externo continua no botão ao lado.
 - **Configuração em texto** (`ninho.toml`) que dá para versionar.
 - **Núcleo separado da interface** (`crates/ninho-core`): a mesma lógica serve
   para uma CLI futura e é coberta por testes.
