@@ -31,19 +31,19 @@ export default function App() {
 
   return (
     <div className="flex h-svh flex-col bg-background">
-      <header className="flex h-16 shrink-0 items-center gap-4 border-b bg-card px-6">
-        <div className="flex items-center gap-3">
+      <header className="flex h-16 shrink-0 items-center gap-4 border-b bg-card px-4 lg:px-6">
+        <div className="flex shrink-0 items-center gap-3">
           <img src="/icon.png" alt="" className="size-8 rounded-md" />
           <span className="text-lg leading-6 font-semibold tracking-tight">Ninho</span>
         </div>
         <div className="flex min-w-0 items-center gap-2.5">
           {snapshot ? (
             <>
-              <Badge variant={running > 0 ? "success" : "secondary"}>
+              <Badge variant={running > 0 ? "success" : "secondary"} className="shrink-0 whitespace-nowrap">
                 <StatusDot state={running > 0 ? "on" : "off"} />
                 {running} de {total} rodando
               </Badge>
-              <Badge variant="outline" className="min-w-0 font-mono text-[11px] tracking-[0.02em]" title={snapshot.root}>
+              <Badge variant="outline" className="hidden min-w-0 font-mono text-[11px] tracking-[0.02em] md:inline-flex" title={snapshot.root}>
                 <span className="truncate">{snapshot.root}</span>
               </Badge>
             </>
@@ -53,7 +53,7 @@ export default function App() {
         </div>
         <div className="flex-1" />
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Tooltip>
             <TooltipTrigger
               render={
@@ -92,18 +92,37 @@ export default function App() {
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button variant="ghost" disabled={busy} onClick={() => run(api.reload, "Configurações regravadas.")} />
+                <Button
+                  variant="ghost"
+                  aria-label="Recarregar"
+                  className="max-lg:px-2.5"
+                  disabled={busy}
+                  onClick={() => run(api.reload, "Configurações regravadas.")}
+                />
               }
             >
-              <RefreshCwIcon /> Recarregar
+              <RefreshCwIcon /> <span className="hidden lg:inline">Recarregar</span>
             </TooltipTrigger>
             <TooltipContent>Relê www/ e ninho.toml e regrava as configurações</TooltipContent>
           </Tooltip>
-          <Button variant="outline" disabled={busy} onClick={() => run(api.stopAll, "Serviços parados.")}>
-            <SquareIcon /> Parar tudo
+          <Button
+            variant="outline"
+            aria-label="Parar tudo"
+            title="Parar tudo"
+            className="max-lg:px-2.5"
+            disabled={busy}
+            onClick={() => run(api.stopAll, "Serviços parados.")}
+          >
+            <SquareIcon /> <span className="hidden lg:inline">Parar tudo</span>
           </Button>
-          <Button disabled={busy} onClick={() => run(api.startAll, "Serviços iniciados.")}>
-            <PlayIcon /> Iniciar tudo
+          <Button
+            aria-label="Iniciar tudo"
+            title="Iniciar tudo"
+            className="max-lg:px-2.5"
+            disabled={busy}
+            onClick={() => run(api.startAll, "Serviços iniciados.")}
+          >
+            <PlayIcon /> <span className="hidden lg:inline">Iniciar tudo</span>
           </Button>
         </div>
       </header>
