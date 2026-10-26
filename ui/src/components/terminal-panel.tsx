@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react"
-import { ChevronDownIcon, CopyIcon, PanelBottomCloseIcon, PlusIcon, TerminalIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ChevronDownIcon, CopyIcon, GitBranchIcon,PanelBottomCloseIcon, PlusIcon, TerminalIcon, Trash2Icon, XIcon } from "lucide-react"
 import { useTheme } from "next-themes"
 import "@xterm/xterm/css/xterm.css"
 
@@ -99,7 +99,7 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
               key={t.key}
               role="tab"
               aria-selected={t.key === active}
-              title={versions(t).join(" · ")}
+              title={[t.branch && `⎇ ${t.branch}`, ...versions(t)].filter(Boolean).join(" · ")}
               onClick={() => terminals.select(t.key)}
               onAuxClick={(e) => e.button === 1 && terminals.close(t.key)}
               className={
@@ -129,6 +129,16 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
           </Action>
         </div>
 
+        {activeTab?.branch && (
+          <div
+            className="flex min-w-0 items-center gap-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground"
+            title="Branch do Git nesta pasta"
+          >
+            <GitBranchIcon className="size-3.5 shrink-0" />
+            <b className="max-w-48 truncate font-medium text-foreground">{activeTab.branch}</b>
+          </div>
+        )}
+        {activeTab?.branch && env.length > 0 && <span className="hidden text-muted-foreground md:inline">·</span>}
         {env.length > 0 && (
           <div
             className="hidden items-center gap-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground md:flex"

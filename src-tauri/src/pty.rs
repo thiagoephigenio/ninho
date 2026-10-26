@@ -24,6 +24,8 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// Pasta onde o shell abriu; é dela que sai a branch mostrada.
+    cwd: PathBuf,
 }
 
 #[derive(Default, Clone)]
@@ -81,6 +83,7 @@ impl Terminals {
                 master: pair.master,
                 writer,
                 killer,
+                cwd: shell.cwd.clone(),
             },
         );
 
@@ -130,6 +133,12 @@ impl Terminals {
             Some(s) => s.master.resize(size(cols, rows)).map_err(|e| e.to_string()),
             None => Ok(()),
         }
+    }
+
+    /// Branch do Git na pasta do terminal; `None` fora de um repositório.
+    pub fn branch(&self, id: u32) -> Option<String> {
+        let cwd = self.sessions.lock().unwrap().get(&id)?.cwd.clone();
+        ninho_core::git::branch(&cwd)
     }
 
     pub fn kill(&self, id: u32) {

@@ -17,6 +17,8 @@ export interface Tab {
   /** null = raiz do Ninho. */
   project: string | null
   exited: boolean
+  /** Branch do Git na pasta da aba; null fora de um repositório. */
+  branch: string | null
 }
 
 interface Session {
@@ -97,6 +99,16 @@ function patch(key: number, change: Partial<Tab>) {
   emit()
 }
 
+/** Relê a branch da aba (barato: o Rust só lê o `.git/HEAD`). */
+function refreshBranch(key: number) {
+  sessions.get(key)?.id.then(async (id) => {
+    if (id === null) return
+    const branch = await invoke<string | null>("term_branch", { id }).catch(() => null)
+    const tab = tabs.find((t) => t.key === key)
+    if (tab && tab.branch !== branch) patch(key, { branch })
+  })
+}
+
 export function useTerminals() {
   return useSyncExternalStore(
     (l) => {
@@ -111,7 +123,7 @@ export const terminals = {
   /** Nova aba no projeto (ou na raiz) e já mostra o painel. */
   open(project: string | null) {
     const key = nextKey++
-    tabs = [...tabs, { key, project, exited: false }]
+    tabs = [...tabs, { key, project, exited: false, branch: null }]
     active = key
     open = true
     emit()
@@ -139,6 +151,7 @@ export const terminals = {
     active = key
     emit()
     sessions.get(key)?.term.focus()
+    refreshBranch(key)
   },
   /** Mostra/esconde; mostrar sem nenhuma aba abre uma na raiz. */
   toggle() {
@@ -191,9 +204,17 @@ export const terminals = {
       return !(e.key === "v" || e.key === "`")
     })
 
+    // Depois de cada leva de saída (fim de um `git checkout`, `git pull`…)
+    // confere se a branch mudou.
+    let settle: ReturnType<typeof setTimeout> | undefined
     const channel = new Channel<TermEvent>()
     channel.onmessage = (ev) => {
-      if (ev.kind === "data") return term.write(ev.data)
+      if (ev.kind === "data") {
+        clearTimeout(settle)
+        settle = setTimeout(() => refreshBranch(key), 400)
+        return term.write(ev.data)
+      }
+      clearTimeout(settle)
       // `exit` fecha a aba, como no VS Code; erro deixa a saída à vista.
       if (ev.code === 0) return terminals.close(key)
       term.write(`\r\n\x1b[2m[processo encerrado com código ${ev.code}]\x1b[0m\r\n`)
@@ -217,6 +238,7 @@ export const terminals = {
       id.then((id) => id !== null && invoke("term_resize", { id, cols, rows }).catch(() => {}))
     })
     sessions.set(key, { term, fit, el, id })
+    refreshBranch(key)
     term.focus()
   },
   /** Reajusta ao tamanho do container (ignora quando está escondido). */

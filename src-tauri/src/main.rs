@@ -172,6 +172,12 @@ fn term_resize(terminals: State<'_, Terminals>, id: u32, cols: u16, rows: u16) -
     terminals.resize(id, cols, rows)
 }
 
+/// Branch do Git na pasta do terminal; `None` fora de um repositório.
+#[tauri::command]
+fn term_branch(terminals: State<'_, Terminals>, id: u32) -> Option<String> {
+    terminals.branch(id)
+}
+
 #[tauri::command]
 fn term_kill(terminals: State<'_, Terminals>, id: u32) {
     terminals.kill(id)
@@ -287,6 +293,7 @@ fn main() {
             term_write,
             term_resize,
             term_kill,
+            term_branch,
             open_url,
             open_path,
         ])

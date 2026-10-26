@@ -92,6 +92,28 @@ pub fn clone(www: &Path, url: &str, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Branch atual do repositório que contém `dir`, lendo o `.git/HEAD`
+/// direto (sem subir o git). Fora de branch devolve o commit abreviado;
+/// fora de um repositório, `None`.
+pub fn branch(dir: &Path) -> Option<String> {
+    let git_dir = dir.ancestors().find_map(|d| {
+        let dot = d.join(".git");
+        if dot.is_dir() {
+            return Some(dot);
+        }
+        // Worktree ou submódulo: `.git` é um arquivo `gitdir: <caminho>`.
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let target = text.trim().strip_prefix("gitdir:")?.trim();
+        Some(d.join(target))
+    })?;
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let head = head.trim();
+    match head.strip_prefix("ref:") {
+        Some(r) => Some(r.trim().trim_start_matches("refs/heads/").to_string()),
+        None => Some(head.get(..7)?.to_string()),
+    }
+}
+
 fn command(git: &Path) -> Command {
     let mut cmd = Command::new(git);
     #[cfg(windows)]
@@ -117,6 +139,33 @@ mod tests {
         assert!(!valid_url("ext::sh -c calc"));
         assert!(!valid_url("https://github.com/a b"));
         assert!(!valid_url(""));
+    }
+
+    #[test]
+    fn branch_do_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("app/src");
+        std::fs::create_dir_all(&sub).unwrap();
+        let git = dir.path().join(".git");
+        std::fs::create_dir(&git).unwrap();
+
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/feature/login\n").unwrap();
+        assert_eq!(branch(&sub).as_deref(), Some("feature/login"));
+
+        std::fs::write(git.join("HEAD"), "90fc198abcdef0123456789\n").unwrap();
+        assert_eq!(branch(&sub).as_deref(), Some("90fc198"));
+    }
+
+    #[test]
+    fn worktree_aponta_para_outro_gitdir() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("repo.git");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let wt = dir.path().join("wt");
+        std::fs::create_dir(&wt).unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", real.display())).unwrap();
+        assert_eq!(branch(&wt).as_deref(), Some("main"));
     }
 
     #[test]
