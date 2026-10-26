@@ -94,7 +94,7 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
         aria-hidden="true"
       />
       <div className="flex h-11 shrink-0 items-center gap-2 border-b bg-card pr-2 pl-3 text-foreground">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto" role="tablist">
+        <div className="flex min-w-32 flex-1 items-center gap-1 overflow-x-auto" role="tablist">
           {tabs.map((t) => (
             <div
               key={t.key}
@@ -131,7 +131,7 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
         </div>
 
         {activeTab?.branch && (
-          <div className="flex min-w-0 items-center">
+          <div className="flex min-w-0 shrink items-center">
             <BranchPicker key={activeTab.key} tab={activeTab.key} branch={activeTab.branch} />
             <Action label="Copiar branch" onClick={() => copyBranch(activeTab.branch!)}>
               <CopyIcon className="size-3!" />
@@ -227,14 +227,18 @@ function BranchPicker({ tab, branch }: { tab: number; branch: string }) {
     <Select value={branch} onValueChange={(v) => v && checkout(v as string)} onOpenChange={load}>
       <SelectTrigger
         aria-label={`Branch ${branch}. Trocar de branch`}
-        title="Trocar de branch"
+        title={`${branch} · clique para trocar de branch`}
         disabled={busy}
         className="h-7 min-w-0 gap-1.5 rounded-sm border-none bg-transparent px-1.5 font-mono text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
       >
         {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : <GitBranchIcon className="size-3.5" />}
-        <b className="max-w-48 truncate font-medium text-foreground">{branch}</b>
+        <b className="max-w-20 truncate font-medium text-foreground sm:max-w-32 lg:max-w-48">{branch}</b>
       </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false} align="end" className="max-h-80 w-auto min-w-56 font-mono text-xs">
+      <SelectContent
+        alignItemWithTrigger={false}
+        align="end"
+        className="max-h-80 w-auto max-w-(--available-width) min-w-56 font-mono text-xs"
+      >
         {!list && <div className="px-2 py-1.5 text-muted-foreground">Carregando…</div>}
         {list && (
           <SelectGroup>
