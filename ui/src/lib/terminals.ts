@@ -21,6 +21,12 @@ export interface Tab {
   branch: string | null
 }
 
+/** Remotas = as que ainda não existem localmente. */
+export interface Branches {
+  local: string[]
+  remote: string[]
+}
+
 interface Session {
   term: Terminal
   fit: FitAddon
@@ -240,6 +246,20 @@ export const terminals = {
     sessions.set(key, { term, fit, el, id })
     refreshBranch(key)
     term.focus()
+  },
+  /** Branches do repositório da aba, para o seletor. */
+  async branches(key: number): Promise<Branches> {
+    const id = await sessions.get(key)?.id
+    if (id == null) return { local: [], remote: [] }
+    return invoke<Branches>("term_branches", { id })
+  },
+  /** Troca de branch; o erro (já em português) sobe para quem chamou. */
+  async checkout(key: number, branch: string) {
+    const id = await sessions.get(key)?.id
+    if (id == null) return
+    await invoke("term_checkout", { id, branch })
+    // Outras abas podem estar no mesmo repositório.
+    tabs.forEach((t) => refreshBranch(t.key))
   },
   /** Reajusta ao tamanho do container (ignora quando está escondido). */
   fit(key: number) {

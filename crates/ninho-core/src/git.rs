@@ -114,6 +114,118 @@ pub fn branch(dir: &Path) -> Option<String> {
     }
 }
 
+/// Branches para o seletor: as locais e, à parte, as remotas que ainda
+/// não têm cópia local (o `git switch` cria a local ao escolher uma).
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize)]
+pub struct Branches {
+    pub local: Vec<String>,
+    pub remote: Vec<String>,
+}
+
+pub fn branches(dir: &Path) -> Result<Branches> {
+    let out = run(dir, &["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"])?;
+    Ok(parse_branches(&out))
+}
+
+fn parse_branches(refs: &str) -> Branches {
+    let mut b = Branches::default();
+    let mut remote = Vec::new();
+    for r in refs.lines().map(str::trim) {
+        if let Some(name) = r.strip_prefix("refs/heads/") {
+            b.local.push(name.to_string());
+        } else if let Some((_, name)) = r.strip_prefix("refs/remotes/").and_then(|r| r.split_once('/')) {
+            if name != "HEAD" {
+                remote.push(name.to_string());
+            }
+        }
+    }
+    remote.retain(|n| !b.local.contains(n));
+    remote.sort();
+    remote.dedup();
+    b.remote = remote;
+    b
+}
+
+/// `git switch <branch>`. Quando o Git recusa, o erro já vem explicado
+/// em português (mudanças não salvas, conflitos…).
+pub fn checkout(dir: &Path, branch: &str) -> Result<()> {
+    if branch.is_empty() || branch.starts_with('-') || branch.chars().any(char::is_whitespace) {
+        return Err(Error::Other(format!("Nome de branch inválido: {branch}")));
+    }
+    run(dir, &["switch", branch]).map(|_| ())
+}
+
+/// Roda o git em `dir` e devolve a saída; na falha, o erro amigável.
+fn run(dir: &Path, args: &[&str]) -> Result<String> {
+    let git = find().ok_or_else(|| {
+        Error::Other(format!("O Git não está instalado. Baixe em {DOWNLOAD_URL}."))
+    })?;
+    let out = command(&git)
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        // Mensagens em inglês para dar para reconhecê-las abaixo.
+        .env("LC_ALL", "C")
+        .env("LANGUAGE", "C")
+        .output()
+        .map_err(|e| Error::Other(format!("Não consegui rodar o Git: {e}")))?;
+    if !out.status.success() {
+        return Err(Error::Other(friendly(&String::from_utf8_lossy(&out.stderr))));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Traduz as recusas mais comuns do git em algo que diga o que fazer.
+fn friendly(stderr: &str) -> String {
+    // A lista de arquivos vem indentada logo depois do aviso.
+    let files_after = |marker: &str| -> Vec<String> {
+        stderr
+            .lines()
+            .skip_while(|l| !l.contains(marker))
+            .skip(1)
+            .take_while(|l| l.starts_with('\t') || l.starts_with("  "))
+            .map(|l| l.trim().to_string())
+            .collect()
+    };
+    let list = |files: Vec<String>| -> String {
+        let more = files.len().saturating_sub(5);
+        let mut s = files.into_iter().take(5).collect::<Vec<_>>().join(", ");
+        if more > 0 {
+            s.push_str(&format!(" e mais {more}"));
+        }
+        s
+    };
+
+    if stderr.contains("Your local changes to the following files would be overwritten") {
+        let files = files_after("would be overwritten");
+        return format!(
+            "Você tem mudanças não salvas que seriam perdidas: {}. Faça commit ou guarde com `git stash` antes de trocar.",
+            list(files)
+        );
+    }
+    if stderr.contains("untracked working tree files would be overwritten") {
+        let files = files_after("would be overwritten");
+        return format!(
+            "Arquivos novos (fora do Git) seriam sobrescritos: {}. Mova, apague ou adicione esses arquivos antes de trocar.",
+            list(files)
+        );
+    }
+    if stderr.contains("resolve your current index first") || stderr.contains("unmerged") {
+        return "Há conflitos de merge não resolvidos. Resolva (ou cancele com `git merge --abort`) antes de trocar.".into();
+    }
+    if stderr.contains("is already checked out at") || stderr.contains("is already used by worktree") {
+        return "Essa branch já está aberta em outra worktree.".into();
+    }
+    if stderr.contains("invalid reference") || stderr.contains("did not match any") {
+        return "Essa branch não existe mais. Rode `git fetch` e tente de novo.".into();
+    }
+    if stderr.contains("not a git repository") {
+        return "Esta pasta não é um repositório Git.".into();
+    }
+    let tail: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect();
+    format!("O Git recusou: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" "))
+}
+
 fn command(git: &Path) -> Command {
     let mut cmd = Command::new(git);
     #[cfg(windows)]
@@ -154,6 +266,74 @@ mod tests {
 
         std::fs::write(git.join("HEAD"), "90fc198abcdef0123456789\n").unwrap();
         assert_eq!(branch(&sub).as_deref(), Some("90fc198"));
+    }
+
+    #[test]
+    fn lista_branches_sem_repetir_remotas() {
+        let refs = "refs/heads/main\nrefs/heads/feature/x\nrefs/remotes/origin/HEAD\n\
+                    refs/remotes/origin/main\nrefs/remotes/origin/hotfix\nrefs/remotes/upstream/hotfix\n";
+        let b = parse_branches(refs);
+        assert_eq!(b.local, ["main", "feature/x"]);
+        assert_eq!(b.remote, ["hotfix"]);
+    }
+
+    #[test]
+    fn erros_do_checkout_em_portugues() {
+        let dirty = "error: Your local changes to the following files would be overwritten by checkout:\n\
+                     \tapp/User.php\n\troutes/web.php\nPlease commit your changes or stash them before you switch branches.\nAborting\n";
+        let msg = friendly(dirty);
+        assert!(msg.contains("mudanças não salvas"), "{msg}");
+        assert!(msg.contains("app/User.php, routes/web.php"), "{msg}");
+
+        let untracked = "error: The following untracked working tree files would be overwritten by checkout:\n\tnovo.txt\nPlease move or remove them before you switch branches.\nAborting\n";
+        assert!(friendly(untracked).contains("novo.txt"));
+        assert!(friendly("error: you need to resolve your current index first\n").contains("conflitos"));
+        assert!(friendly("fatal: weird\n").contains("fatal: weird"));
+    }
+
+    /// Com o git de verdade: troca, lista e recusa com mudança pendente.
+    #[test]
+    fn checkout_num_repositorio_real() {
+        let Some(git) = find() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let sh = |args: &[&str]| {
+            let ok = command(&git)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        let file = dir.path().join("a.txt");
+        sh(&["init", "-q"]);
+        std::fs::write(&file, "1").unwrap();
+        sh(&["add", "."]);
+        sh(&["commit", "-qm", "1"]);
+        sh(&["branch", "outra"]);
+        std::fs::write(&file, "2").unwrap();
+        sh(&["commit", "-qam", "2"]);
+
+        let b = branches(dir.path()).unwrap();
+        assert_eq!(b.local, ["main", "outra"]);
+
+        std::fs::write(&file, "sujo").unwrap();
+        let erro = checkout(dir.path(), "outra").unwrap_err().to_string();
+        assert!(erro.contains("mudanças não salvas") && erro.contains("a.txt"), "{erro}");
+        assert_eq!(branch(dir.path()).as_deref(), Some("main"));
+
+        std::fs::write(&file, "2").unwrap();
+        checkout(dir.path(), "outra").unwrap();
+        assert_eq!(branch(dir.path()).as_deref(), Some("outra"));
+    }
+
+    #[test]
+    fn checkout_recusa_nome_que_vira_opcao() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(checkout(dir.path(), "--orphan").is_err());
+        assert!(checkout(dir.path(), "").is_err());
     }
 
     #[test]

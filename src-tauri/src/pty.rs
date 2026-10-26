@@ -137,8 +137,12 @@ impl Terminals {
 
     /// Branch do Git na pasta do terminal; `None` fora de um repositório.
     pub fn branch(&self, id: u32) -> Option<String> {
-        let cwd = self.sessions.lock().unwrap().get(&id)?.cwd.clone();
-        ninho_core::git::branch(&cwd)
+        ninho_core::git::branch(&self.cwd(id)?)
+    }
+
+    /// Pasta onde o shell da sessão abriu.
+    pub fn cwd(&self, id: u32) -> Option<PathBuf> {
+        Some(self.sessions.lock().unwrap().get(&id)?.cwd.clone())
     }
 
     pub fn kill(&self, id: u32) {

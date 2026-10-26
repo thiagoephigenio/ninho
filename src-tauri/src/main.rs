@@ -178,6 +178,24 @@ fn term_branch(terminals: State<'_, Terminals>, id: u32) -> Option<String> {
     terminals.branch(id)
 }
 
+/// Branches do repositório da pasta do terminal, para o seletor.
+#[tauri::command]
+async fn term_branches(terminals: State<'_, Terminals>, id: u32) -> Result<git::Branches, String> {
+    let cwd = terminals.cwd(id).ok_or("Terminal já fechado.")?;
+    tauri::async_runtime::spawn_blocking(move || git::branches(&cwd).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Troca de branch na pasta do terminal.
+#[tauri::command]
+async fn term_checkout(terminals: State<'_, Terminals>, id: u32, branch: String) -> Result<(), String> {
+    let cwd = terminals.cwd(id).ok_or("Terminal já fechado.")?;
+    tauri::async_runtime::spawn_blocking(move || git::checkout(&cwd, &branch).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn term_kill(terminals: State<'_, Terminals>, id: u32) {
     terminals.kill(id)
@@ -294,6 +312,8 @@ fn main() {
             term_resize,
             term_kill,
             term_branch,
+            term_branches,
+            term_checkout,
             open_url,
             open_path,
         ])

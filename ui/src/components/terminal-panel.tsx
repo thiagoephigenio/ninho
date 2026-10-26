@@ -1,14 +1,15 @@
 import { Fragment, useEffect, useRef, useState } from "react"
-import { ChevronDownIcon, CopyIcon, GitBranchIcon,PanelBottomCloseIcon, PlusIcon, TerminalIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ChevronDownIcon, CopyIcon, GitBranchIcon, Loader2Icon, PanelBottomCloseIcon, PlusIcon, TerminalIcon, Trash2Icon, XIcon } from "lucide-react"
 import { useTheme } from "next-themes"
+import { toast } from "sonner"
 import "@xterm/xterm/css/xterm.css"
 
 import { Button } from "@/components/ui/button"
-import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Snapshot } from "@/lib/api"
-import { terminals, THEMES, useTerminals, type Tab } from "@/lib/terminals"
+import { terminals, THEMES, useTerminals, type Branches, type Tab } from "@/lib/terminals"
 
 const ROOT = "\0ninho"
 const HEIGHT_KEY = "ninho.terminal.height"
@@ -130,12 +131,11 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
         </div>
 
         {activeTab?.branch && (
-          <div
-            className="flex min-w-0 items-center gap-1.5 font-mono text-xs whitespace-nowrap text-muted-foreground"
-            title="Branch do Git nesta pasta"
-          >
-            <GitBranchIcon className="size-3.5 shrink-0" />
-            <b className="max-w-48 truncate font-medium text-foreground">{activeTab.branch}</b>
+          <div className="flex min-w-0 items-center">
+            <BranchPicker key={activeTab.key} tab={activeTab.key} branch={activeTab.branch} />
+            <Action label="Copiar branch" onClick={() => copyBranch(activeTab.branch!)}>
+              <CopyIcon className="size-3!" />
+            </Action>
           </div>
         )}
         {activeTab?.branch && env.length > 0 && <span className="hidden text-muted-foreground md:inline">·</span>}
@@ -192,6 +192,81 @@ export function TerminalPanel({ snapshot }: { snapshot: Snapshot | null }) {
       </div>
     </section>
   )
+}
+
+/** Branch atual da aba; abrir lista as branches e escolher faz o checkout. */
+function BranchPicker({ tab, branch }: { tab: number; branch: string }) {
+  const [list, setList] = useState<Branches | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  function load(open: boolean) {
+    if (!open) return
+    terminals
+      .branches(tab)
+      .then(setList)
+      .catch((e) => {
+        setList({ local: [], remote: [] })
+        toast.error("Não consegui listar as branches", { description: String(e) })
+      })
+  }
+
+  async function checkout(target: string) {
+    if (target === branch) return
+    setBusy(true)
+    try {
+      await terminals.checkout(tab, target)
+      toast.success(`Agora em ${target}`)
+    } catch (e) {
+      toast.error(`Não deu para trocar para ${target}`, { description: String(e), duration: 12000 })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Select value={branch} onValueChange={(v) => v && checkout(v as string)} onOpenChange={load}>
+      <SelectTrigger
+        aria-label={`Branch ${branch}. Trocar de branch`}
+        title="Trocar de branch"
+        disabled={busy}
+        className="h-7 min-w-0 gap-1.5 rounded-sm border-none bg-transparent px-1.5 font-mono text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground"
+      >
+        {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : <GitBranchIcon className="size-3.5" />}
+        <b className="max-w-48 truncate font-medium text-foreground">{branch}</b>
+      </SelectTrigger>
+      <SelectContent alignItemWithTrigger={false} align="end" className="max-h-80 w-auto min-w-56 font-mono text-xs">
+        {!list && <div className="px-2 py-1.5 text-muted-foreground">Carregando…</div>}
+        {list && (
+          <SelectGroup>
+            <SelectLabel>Locais</SelectLabel>
+            {/* A atual entra mesmo em HEAD solto, para o Select ter o item. */}
+            {(list.local.includes(branch) ? list.local : [branch, ...list.local]).map((b) => (
+              <SelectItem key={b} value={b}>
+                {b}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        )}
+        {list && list.remote.length > 0 && (
+          <SelectGroup>
+            <SelectLabel>Remotas</SelectLabel>
+            {list.remote.map((b) => (
+              <SelectItem key={`r:${b}`} value={b}>
+                {b}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        )}
+      </SelectContent>
+    </Select>
+  )
+}
+
+function copyBranch(branch: string) {
+  navigator.clipboard
+    .writeText(branch)
+    .then(() => toast.success(`Branch ${branch} copiada`))
+    .catch(() => toast.error("Não consegui copiar a branch."))
 }
 
 function TerminalView({ tab, visible }: { tab: number; visible: boolean }) {
