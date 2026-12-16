@@ -39,8 +39,20 @@ pub struct WebConfig {
 pub struct PhpConfig {
     /// Versão padrão. Vazio = a mais nova instalada.
     pub default_version: Option<String>,
-    /// Cada versão de PHP em uso ganha um php-cgi em base + índice.
+    /// Cada versão instalada reserva `workers` portas a partir daqui
+    /// (versão de índice i: base + i × workers).
     pub fastcgi_base_port: u16,
+    /// Quantos php-cgi sobem por versão. Cada um atende uma requisição por
+    /// vez (no Windows o php-cgi não cria filhos), então com 1 só um site
+    /// que chama a si mesmo via HTTP trava até o timeout do servidor web.
+    pub workers: u16,
+}
+
+impl PhpConfig {
+    /// `workers` nunca abaixo de 1.
+    pub fn workers(&self) -> u16 {
+        self.workers.max(1)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +99,7 @@ impl Default for PhpConfig {
         Self {
             default_version: None,
             fastcgi_base_port: 9100,
+            workers: 4,
         }
     }
 }
@@ -155,6 +168,13 @@ mod tests {
         assert_eq!(cfg.web.server, WebServer::Apache);
         assert_eq!(cfg.web.http_port, 8080);
         assert_eq!(cfg.php.fastcgi_base_port, 9100);
+        assert_eq!(cfg.php.workers(), 4);
+    }
+
+    #[test]
+    fn workers_nunca_abaixo_de_um() {
+        let cfg = Config::parse("[php]\nworkers = 0\n").unwrap();
+        assert_eq!(cfg.php.workers(), 1);
     }
 
     #[test]

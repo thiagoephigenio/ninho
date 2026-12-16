@@ -8,7 +8,8 @@ O que ele já faz melhor que o Laragon:
 
 - **PHP por projeto.** Um `.ninho.toml` no projeto com `php = "7.4"` e aquele
   site roda no PHP 7.4, enquanto os outros seguem no padrão. Cada versão em uso
-  sobe seu próprio `php-cgi`.
+  sobe seus próprios `php-cgi` (4 por padrão), e o servidor web divide as
+  requisições entre eles.
 - **Clonar do Git** direto para `www/` (usa o Git instalado, inclusive o login
   dos repositórios privados).
 - **Node por projeto**, do mesmo jeito (`node = "14"`). O botão *Terminal* do
@@ -96,7 +97,8 @@ http_port = 80
 
 [php]
 # default_version = "8.3"
-fastcgi_base_port = 9100
+fastcgi_base_port = 9100   # cada versão instalada reserva `workers` portas a partir daqui
+workers = 4               # php-cgi por versão; requisições simultâneas ao mesmo PHP
 
 [mysql]
 enabled = true
@@ -123,9 +125,11 @@ domain = "antigo.test"
 - **Arquivo hosts no Windows exige administrador.** Sem isso, o Ninho mostra
   um aviso e os domínios `.test` não resolvem. Rode como administrador ou
   desligue `manage_hosts`.
-- Cada versão de PHP roda um único `php-cgi`, que atende uma requisição por
-  vez. É o mesmo modelo do Laragon e basta para desenvolvimento, mas
-  requisições simultâneas ao mesmo PHP entram em fila.
+- Cada `php-cgi` atende uma requisição por vez (no Windows ele não cria
+  processos filhos), por isso o Ninho sobe `workers` deles por versão e o
+  nginx (`least_conn`) ou o Apache (`bybusyness`) manda cada requisição para o
+  menos ocupado. Com `workers = 1`, um site que chama a si mesmo via HTTP
+  durante uma requisição trava até o timeout do servidor web.
 - O `httpd.conf` gerado para o Apache é mínimo (só os módulos necessários).
 - MySQL: só o MySQL oficial por enquanto (o MariaDB inicializa de outro jeito).
 - Testado de ponta a ponta no Linux com nginx e php-cgi reais. **Ainda não foi

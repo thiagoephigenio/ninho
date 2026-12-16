@@ -105,6 +105,7 @@ impl Engine {
             self.config.php.default_version.as_deref(),
             &self.projects,
             self.config.php.fastcgi_base_port,
+            self.config.php.workers(),
         );
         warnings.extend(self.php.warnings.clone());
         for p in &self.projects {
@@ -308,9 +309,9 @@ impl Engine {
             taken.push((c.mailpit.smtp_port, "do SMTP do Mailpit".into()));
             taken.push((c.mailpit.ui_port, "do Mailpit".into()));
         }
-        // Cada versão instalada tem uma porta FastCGI reservada.
-        let php_count = self.layout.installed_versions("php").len() as u16;
-        for i in 0..php_count {
+        // Cada versão instalada tem `workers` portas FastCGI reservadas.
+        let php_ports = self.layout.installed_versions("php").len() as u16 * c.php.workers();
+        for i in 0..php_ports {
             taken.push((c.php.fastcgi_base_port + i, "do PHP".into()));
         }
         for p in &self.projects {
@@ -432,7 +433,8 @@ impl Engine {
 
         // nginx
         let nginx = etc.join("nginx");
-        write(&nginx.join("nginx.conf"), &vhost::nginx_main(&paths, port))?;
+        let pools = &self.php.pools;
+        write(&nginx.join("nginx.conf"), &vhost::nginx_main(&paths, port, pools))?;
         write(&nginx.join("mime.types"), vhost::MIME_TYPES_NGINX)?;
         write(&nginx.join("fastcgi_params"), vhost::NGINX_FASTCGI_PARAMS)?;
         clear_dir(&nginx.join("sites"))?;
@@ -450,7 +452,7 @@ impl Engine {
             .map(|v| self.layout.tool_dir("apache", &v))
             .unwrap_or_else(|| self.layout.bin().join("apache"));
         let extra: Vec<u16> = self.projects.iter().filter_map(|p| p.port).collect();
-        let main = vhost::apache_main(&paths, &apache_dir, port, &extra);
+        let main = vhost::apache_main(&paths, &apache_dir, port, &extra, pools);
         write(&apache.join("httpd.conf"), &main)?;
         write(&apache.join("mime.types"), &vhost::mime_types_apache())?;
         clear_dir(&apache.join("sites"))?;
@@ -465,7 +467,7 @@ impl Engine {
         if p.kind == ProjectKind::Static {
             None
         } else {
-            self.php.port_for(&p.name)
+            self.php.pool_for(&p.name).map(|pool| pool.port)
         }
     }
 
@@ -503,6 +505,7 @@ impl Engine {
                     version: v,
                     program: program.clone(),
                     args,
+                    instances: vec![],
                     env: vec![],
                     port: Some(c.web.http_port),
                     log: logs.join("nginx-console.log"),
@@ -531,6 +534,7 @@ impl Engine {
                     version: v,
                     program: program.clone(),
                     args,
+                    instances: vec![],
                     env: vec![],
                     port: Some(c.web.http_port),
                     log: logs.join("apache-console.log"),
@@ -540,10 +544,11 @@ impl Engine {
             }
         }
 
-        // Um php-cgi por versão em uso
+        // Por versão em uso, `workers` php-cgi, cada um na sua porta: o
+        // php-cgi atende uma requisição por vez e no Windows não cria filhos.
         for pool in &self.php.pools {
             let dir = l.tool_dir("php", &pool.version);
-            let mut args = vec!["-b".into(), format!("127.0.0.1:{}", pool.port)];
+            let mut args = vec![];
             let ini = dir.join("php.ini");
             if ini.is_file() {
                 args.extend(["-c".into(), fwd(&ini)]);
@@ -554,6 +559,10 @@ impl Engine {
                 version: pool.version.clone(),
                 program: find_bin(&dir, &["", "bin"], "php-cgi"),
                 args,
+                instances: pool
+                    .ports()
+                    .map(|port| vec!["-b".into(), format!("127.0.0.1:{port}")])
+                    .collect(),
                 // Sem isso o php-cgi encerra sozinho após 500 requisições.
                 env: vec![("PHP_FCGI_MAX_REQUESTS".into(), "0".into())],
                 port: Some(pool.port),
@@ -592,6 +601,7 @@ impl Engine {
                 version: v,
                 program: program.clone(),
                 args,
+                instances: vec![],
                 env: vec![],
                 port: Some(c.mysql.port),
                 log: logs.join("mysql.log"),
@@ -634,6 +644,7 @@ impl Engine {
                     "--database".into(),
                     fwd(&data.join("mailpit.db")),
                 ],
+                instances: vec![],
                 env: vec![],
                 port: Some(c.mailpit.smtp_port),
                 log: logs.join("mailpit.log"),
@@ -697,7 +708,7 @@ mod tests {
         assert_eq!(snap.projects[0].php_wanted.as_deref(), Some("7.4.33"));
         assert_eq!(snap.php_default.as_deref(), Some("8.3.14"));
         let conf = fs::read_to_string(dir.path().join("etc/nginx/sites/site.conf")).unwrap();
-        assert!(conf.contains("fastcgi_pass 127.0.0.1:9101;"), "{conf}");
+        assert!(conf.contains("fastcgi_pass php_9104;"), "{conf}");
 
         e.set_project_php("site", None).unwrap();
         assert_eq!(e.snapshot().projects[0].php.as_deref(), Some("8.3.14"));
@@ -759,9 +770,11 @@ mod tests {
         // Portas ocupadas: outro projeto, servidor web, MySQL, PHP.
         let erro = e.set_project_port("y", Some(9090)).unwrap_err().to_string();
         assert!(erro.contains("do projeto x"), "{erro}");
-        for porta in [80, 3306, 9100, 0] {
+        // 2 PHPs instalados × 4 workers: 9100–9107.
+        for porta in [80, 3306, 9100, 9107, 0] {
             assert!(e.set_project_port("y", Some(porta)).is_err(), "{porta}");
         }
+        e.set_project_port("y", Some(9108)).unwrap();
         e.set_project_port("y", Some(9091)).unwrap();
         // Mudar a porta do próprio projeto não conflita com ela mesma.
         e.set_project_port("y", Some(9091)).unwrap();
@@ -786,7 +799,11 @@ mod tests {
         e.apply().unwrap();
 
         let legado = fs::read_to_string(dir.path().join("etc/nginx/sites/legado.conf")).unwrap();
-        assert!(legado.contains("fastcgi_pass 127.0.0.1:9101;"), "{legado}");
+        assert!(legado.contains("fastcgi_pass php_9104;"), "{legado}");
+        let main = fs::read_to_string(dir.path().join("etc/nginx/nginx.conf")).unwrap();
+        for port in 9100..9108 {
+            assert!(main.contains(&format!("server 127.0.0.1:{port};")), "{main}");
+        }
         // loja não tem PHP (é estática), então não ganha bloco PHP
         let loja = fs::read_to_string(dir.path().join("etc/nginx/sites/loja.conf")).unwrap();
         assert!(!loja.contains("fastcgi_pass"));
@@ -795,6 +812,20 @@ mod tests {
         let ids: Vec<_> = snap.services.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["nginx", "php-8.3.14", "php-7.4.33", "mysql", "mailpit"]);
         assert_eq!(snap.services[0].status, Status::Missing);
+    }
+
+    #[test]
+    fn um_php_cgi_por_worker() {
+        let (dir, mut e) = engine();
+        fs::write(dir.path().join("ninho.toml"), "manage_hosts = false\n[php]\nworkers = 2\n").unwrap();
+        fs::create_dir_all(dir.path().join("www/site")).unwrap();
+        fs::write(dir.path().join("www/site/index.php"), "").unwrap();
+        e.apply().unwrap();
+
+        let php = e.spec("php-8.3.14").unwrap();
+        let ports: Vec<String> = php.instances.iter().map(|a| a.join(" ")).collect();
+        assert_eq!(ports, ["-b 127.0.0.1:9100", "-b 127.0.0.1:9101"]);
+        assert!(!php.args.contains(&"-b".to_string()), "a porta vai só por processo");
     }
 
     #[test]

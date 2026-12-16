@@ -25,6 +25,10 @@ pub struct ServiceSpec {
     pub version: String,
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Vazio: um processo com `args`. Senão, um processo por item, com
+    /// `args` + os argumentos do item (ex.: um php-cgi por porta). O
+    /// serviço só conta como rodando enquanto todos estiverem vivos.
+    pub instances: Vec<Vec<String>>,
     pub env: Vec<(String, String)>,
     pub port: Option<u16>,
     pub log: PathBuf,
@@ -45,9 +49,35 @@ pub enum Status {
     Crashed(String),
 }
 
+impl ServiceSpec {
+    /// Argumentos de cada processo do serviço.
+    fn process_args(&self) -> Vec<Vec<String>> {
+        if self.instances.is_empty() {
+            return vec![self.args.clone()];
+        }
+        self.instances
+            .iter()
+            .map(|extra| self.args.iter().chain(extra).cloned().collect())
+            .collect()
+    }
+}
+
 struct Running {
-    child: Child,
+    children: Vec<Child>,
     spec: ServiceSpec,
+}
+
+impl Running {
+    /// Código de saída do primeiro processo que morreu, se algum morreu.
+    fn exited(&mut self) -> Option<std::process::ExitStatus> {
+        self.children.iter_mut().find_map(|c| c.try_wait().ok().flatten())
+    }
+
+    fn kill_all(&mut self) {
+        for c in &mut self.children {
+            kill_tree(c);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -63,14 +93,15 @@ impl Supervisor {
 
     pub fn status(&mut self, spec: &ServiceSpec) -> Status {
         if let Some(r) = self.running.get_mut(&spec.id) {
-            match r.child.try_wait() {
-                Ok(None) => return Status::Running,
-                Ok(Some(code)) => {
+            match r.exited() {
+                None => return Status::Running,
+                Some(code) => {
+                    // Um processo caiu: derruba os outros para o estado ficar claro.
                     let msg = format!("saiu com {code}. {}", log_tail(&spec.log, 6));
+                    r.kill_all();
                     self.running.remove(&spec.id);
                     self.crashed.insert(spec.id.clone(), msg);
                 }
-                Err(_) => {}
             }
         }
         if let Some(msg) = self.crashed.get(&spec.id) {
@@ -114,28 +145,39 @@ impl Supervisor {
             }
         }
 
-        let mut child = command(&spec.program, &spec.args, &spec.env)
-            .stdout(log_file(&spec.log)?)
-            .stderr(log_file(&spec.log)?)
-            .spawn()
-            .map_err(|e| Error::io(&spec.program, e))?;
+        let mut r = Running {
+            children: vec![],
+            spec: spec.clone(),
+        };
+        for args in spec.process_args() {
+            let spawned = log_file(&spec.log).and_then(|out| {
+                let err = log_file(&spec.log)?;
+                command(&spec.program, &args, &spec.env)
+                    .stdout(out)
+                    .stderr(err)
+                    .spawn()
+                    .map_err(|e| Error::io(&spec.program, e))
+            });
+            match spawned {
+                Ok(child) => r.children.push(child),
+                Err(e) => {
+                    r.kill_all();
+                    return Err(e);
+                }
+            }
+        }
 
         // Erros de configuração ou porta ocupada aparecem logo.
         std::thread::sleep(Duration::from_millis(400));
-        if let Ok(Some(code)) = child.try_wait() {
+        if let Some(code) = r.exited() {
+            r.kill_all();
             return Err(Error::Other(format!(
                 "{} não subiu ({code}). {}",
                 spec.label,
                 log_tail(&spec.log, 6)
             )));
         }
-        self.running.insert(
-            spec.id.clone(),
-            Running {
-                child,
-                spec: spec.clone(),
-            },
-        );
+        self.running.insert(spec.id.clone(), r);
         Ok(())
     }
 
@@ -151,13 +193,13 @@ impl Supervisor {
                 .status();
             let deadline = Instant::now() + Duration::from_secs(8);
             while Instant::now() < deadline {
-                if let Ok(Some(_)) = r.child.try_wait() {
+                if r.children.iter_mut().all(|c| matches!(c.try_wait(), Ok(Some(_)))) {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
-        kill_tree(&mut r.child);
+        r.kill_all();
     }
 
     pub fn stop_all(&mut self) {
@@ -250,6 +292,7 @@ mod tests {
             version: "1".into(),
             program: PathBuf::from(program),
             args: args.iter().map(|s| s.to_string()).collect(),
+            instances: vec![],
             env: vec![],
             port: None,
             log: dir.join("t.log"),
@@ -276,6 +319,40 @@ mod tests {
         let s = spec(dir.path(), "/bin/sh", &["-c", "echo porta ocupada >&2; exit 3"]);
         let err = Supervisor::new().start(&s).unwrap_err().to_string();
         assert!(err.contains("porta ocupada"), "{err}");
+    }
+
+    #[test]
+    fn varios_processos_no_mesmo_servico() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = spec(dir.path(), "/bin/sleep", &[]);
+        s.instances = vec![vec!["30".into()], vec!["31".into()], vec!["32".into()]];
+        let mut sup = Supervisor::new();
+        sup.start(&s).unwrap();
+        assert_eq!(sup.running["t"].children.len(), 3);
+        assert_eq!(sup.status(&s), Status::Running);
+        sup.stop("t");
+        assert_eq!(sup.status(&s), Status::Stopped);
+    }
+
+    #[test]
+    fn um_processo_que_cai_derruba_o_servico() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = spec(dir.path(), "/bin/sh", &["-c"]);
+        s.instances = vec![vec!["sleep 30".into()], vec!["sleep 1; exit 4".into()]];
+        let mut sup = Supervisor::new();
+        sup.start(&s).unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(matches!(sup.status(&s), Status::Crashed(_)));
+    }
+
+    #[test]
+    fn falha_imediata_de_um_processo_nao_deixa_os_outros() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = spec(dir.path(), "/bin/sh", &["-c"]);
+        s.instances = vec![vec!["sleep 30".into()], vec!["exit 3".into()]];
+        let mut sup = Supervisor::new();
+        assert!(sup.start(&s).is_err());
+        assert!(sup.running_ids().is_empty());
     }
 
     #[test]
@@ -309,6 +386,33 @@ mod tests_windows {
             .output()
             .unwrap();
         String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.trim().parse().ok())
+    }
+
+    #[test]
+    fn varios_processos_sobem_e_caem_juntos() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = ServiceSpec {
+            id: "w".into(),
+            label: "Workers".into(),
+            version: "1".into(),
+            program: PathBuf::from(r"C:\Windows\System32\cmd.exe"),
+            args: vec!["/c".into()],
+            instances: (0..3).map(|_| vec!["ping -n 60 127.0.0.1 >nul".into()]).collect(),
+            env: vec![],
+            port: None,
+            log: dir.path().join("w.log"),
+            init: None,
+            stop: None,
+        };
+        let mut sup = Supervisor::new();
+        sup.start(&s).unwrap();
+        let pids: Vec<u32> = sup.running["w"].children.iter().map(|c| c.id()).collect();
+        assert_eq!(pids.len(), 3);
+        assert_eq!(sup.status(&s), Status::Running);
+        sup.stop("w");
+        for pid in pids {
+            assert!(!alive(pid), "processo {pid} ficou vivo");
+        }
     }
 
     #[test]

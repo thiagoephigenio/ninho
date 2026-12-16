@@ -6,7 +6,14 @@
 use std::path::Path;
 
 use crate::fwd;
+use crate::php::PhpPool;
 use crate::project::Project;
+
+/// Nome do upstream (nginx) / balancer (Apache) de um pool, pela porta do
+/// primeiro php-cgi. Os sites apontam para ele, não para uma porta.
+pub fn php_upstream(first_port: u16) -> String {
+    format!("php_{first_port}")
+}
 
 pub struct Paths<'a> {
     pub www: &'a Path,
@@ -17,11 +24,27 @@ pub struct Paths<'a> {
 
 // ---------------------------------------------------------------- nginx
 
-pub fn nginx_main(p: &Paths, http_port: u16) -> String {
+pub fn nginx_main(p: &Paths, http_port: u16, pools: &[PhpPool]) -> String {
     let etc = fwd(&p.etc.join("nginx"));
     let data = fwd(&p.data.join("nginx"));
     let logs = fwd(p.logs);
     let www = fwd(p.www);
+    // least_conn: um php-cgi atende uma requisição por vez, então a próxima
+    // vai para o menos ocupado (inclusive quando o site chama a si mesmo).
+    let upstreams: String = pools
+        .iter()
+        .map(|pool| {
+            let servers: String = pool
+                .ports()
+                .map(|port| format!("        server 127.0.0.1:{port};\n"))
+                .collect();
+            format!(
+                "    # PHP {v}\n    upstream {name} {{\n        least_conn;\n{servers}    }}\n\n",
+                v = pool.version,
+                name = php_upstream(pool.port)
+            )
+        })
+        .collect();
     format!(
         r#"# Gerado pelo Ninho. Alterações aqui são sobrescritas.
 worker_processes 1;
@@ -47,7 +70,7 @@ http {{
     uwsgi_temp_path "{data}/temp/uwsgi";
     scgi_temp_path "{data}/temp/scgi";
 
-    # http://localhost lista os projetos
+{upstreams}    # http://localhost lista os projetos
     server {{
         listen {http_port} default_server;
         listen [::]:{http_port} default_server;
@@ -66,15 +89,15 @@ pub fn nginx_site(project: &Project, http_port: u16, fastcgi_port: Option<u16>, 
     let root = fwd(&project.docroot);
     let domain = &project.domain;
     let params = fwd(&etc.join("nginx/fastcgi_params"));
-    let (fallback, php) = match fastcgi_port {
-        Some(port) => (
+    let (fallback, php) = match fastcgi_port.map(php_upstream) {
+        Some(upstream) => (
             "/index.php?$query_string",
             format!(
                 r#"
     location ~ \.php$ {{
         try_files $uri =404;
         fastcgi_split_path_info ^(.+\.php)(/.+)$;
-        fastcgi_pass 127.0.0.1:{port};
+        fastcgi_pass {upstream};
         fastcgi_index index.php;
         include "{params}";
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
@@ -165,7 +188,13 @@ pub const MIME_TYPES_NGINX: &str = r#"types {
 // ---------------------------------------------------------------- Apache
 
 /// `extra_ports`: portas próprias de projetos (`port` no `.ninho.toml`).
-pub fn apache_main(p: &Paths, apache_dir: &Path, http_port: u16, extra_ports: &[u16]) -> String {
+pub fn apache_main(
+    p: &Paths,
+    apache_dir: &Path,
+    http_port: u16,
+    extra_ports: &[u16],
+    pools: &[PhpPool],
+) -> String {
     let server_root = fwd(apache_dir);
     let etc = fwd(&p.etc.join("apache"));
     let data = fwd(p.data);
@@ -174,6 +203,8 @@ pub fn apache_main(p: &Paths, apache_dir: &Path, http_port: u16, extra_ports: &[
     let mut modules = vec![
         "authz_core", "authz_host", "alias", "autoindex", "dir", "mime", "log_config",
         "rewrite", "headers", "setenvif", "proxy", "proxy_fcgi",
+        // Balanceador entre os php-cgi de cada versão.
+        "proxy_balancer", "lbmethod_bybusyness", "slotmem_shm",
     ];
     if !cfg!(windows) {
         // No Windows o MPM (winnt) já vem embutido no httpd.exe.
@@ -186,6 +217,21 @@ pub fn apache_main(p: &Paths, apache_dir: &Path, http_port: u16, extra_ports: &[
     let listen: String = std::iter::once(http_port)
         .chain(extra_ports.iter().copied())
         .map(|port| format!("Listen {port}\n"))
+        .collect();
+    // bybusyness: manda para o php-cgi com menos requisições em andamento.
+    let balancers: String = pools
+        .iter()
+        .map(|pool| {
+            let members: String = pool
+                .ports()
+                .map(|port| format!("    BalancerMember \"fcgi://127.0.0.1:{port}\"\n"))
+                .collect();
+            format!(
+                "# PHP {v}\n<Proxy \"balancer://{name}\">\n{members}    ProxySet lbmethod=bybusyness\n</Proxy>\n\n",
+                v = pool.version,
+                name = php_upstream(pool.port)
+            )
+        })
         .collect();
     format!(
         r#"# Gerado pelo Ninho. Alterações aqui são sobrescritas.
@@ -215,7 +261,7 @@ DirectoryIndex index.php index.html index.htm
     </Directory>
 </VirtualHost>
 
-IncludeOptional "{etc}/sites/*.conf"
+{balancers}IncludeOptional "{etc}/sites/*.conf"
 "#
     )
 }
@@ -226,7 +272,8 @@ pub fn apache_site(project: &Project, http_port: u16, fastcgi_port: Option<u16>)
     let php = fastcgi_port
         .map(|port| {
             format!(
-                "    <FilesMatch \"\\.php$\">\n        SetHandler \"proxy:fcgi://127.0.0.1:{port}\"\n    </FilesMatch>\n"
+                "    <FilesMatch \"\\.php$\">\n        SetHandler \"proxy:balancer://{}\"\n    </FilesMatch>\n",
+                php_upstream(port)
             )
         })
         .unwrap_or_default();
@@ -276,13 +323,53 @@ mod tests {
         }
     }
 
+    fn paths() -> Paths<'static> {
+        Paths {
+            www: Path::new("/n/www"),
+            etc: Path::new("/n/etc"),
+            data: Path::new("/n/data"),
+            logs: Path::new("/n/logs"),
+        }
+    }
+
+    fn pool() -> PhpPool {
+        PhpPool { version: "8.5.13".into(), port: 9100, workers: 3 }
+    }
+
     #[test]
     fn nginx_com_php() {
         let s = nginx_site(&loja(), 80, Some(9101), Path::new("/n/etc"));
         assert!(s.contains("server_name loja.test *.loja.test;"));
         assert!(s.contains("root \"/n/www/loja/public\";"));
-        assert!(s.contains("fastcgi_pass 127.0.0.1:9101;"));
+        assert!(s.contains("fastcgi_pass php_9101;"));
         assert!(s.contains("/index.php?$query_string"));
+    }
+
+    #[test]
+    fn nginx_upstream_com_todos_os_workers() {
+        let m = nginx_main(&paths(), 80, &[pool()]);
+        assert!(
+            m.contains(
+                "    upstream php_9100 {\n        least_conn;\n        server 127.0.0.1:9100;\n        server 127.0.0.1:9101;\n        server 127.0.0.1:9102;\n    }\n"
+            ),
+            "{m}"
+        );
+        // O upstream precisa vir antes dos sites que o usam.
+        assert!(m.find("upstream php_9100").unwrap() < m.find("sites/*.conf").unwrap());
+        assert!(!nginx_main(&paths(), 80, &[]).contains("upstream"));
+    }
+
+    #[test]
+    fn apache_balancer_com_todos_os_workers() {
+        let m = apache_main(&paths(), Path::new("/n/bin/apache"), 80, &[], &[pool()]);
+        for port in [9100, 9101, 9102] {
+            assert!(m.contains(&format!("BalancerMember \"fcgi://127.0.0.1:{port}\"")), "{m}");
+        }
+        assert!(m.contains("<Proxy \"balancer://php_9100\">"), "{m}");
+        assert!(m.contains("ProxySet lbmethod=bybusyness"), "{m}");
+        assert!(m.contains("LoadModule proxy_balancer_module"), "{m}");
+        assert!(m.contains("LoadModule lbmethod_bybusyness_module"), "{m}");
+        assert!(m.contains("LoadModule slotmem_shm_module"), "{m}");
     }
 
     #[test]
@@ -299,7 +386,7 @@ mod tests {
     fn apache_vhost() {
         let s = apache_site(&loja(), 80, Some(9100));
         assert!(s.contains("ServerName loja.test"));
-        assert!(s.contains("proxy:fcgi://127.0.0.1:9100"));
+        assert!(s.contains("SetHandler \"proxy:balancer://php_9100\""), "{s}");
     }
 
     #[test]
@@ -312,13 +399,7 @@ mod tests {
 
         let s = apache_site(&p, 80, Some(9100));
         assert!(s.contains("<VirtualHost *:80 *:9090>"), "{s}");
-        let paths = Paths {
-            www: Path::new("/n/www"),
-            etc: Path::new("/n/etc"),
-            data: Path::new("/n/data"),
-            logs: Path::new("/n/logs"),
-        };
-        let m = apache_main(&paths, Path::new("/n/bin/apache"), 80, &[9090]);
+        let m = apache_main(&paths(), Path::new("/n/bin/apache"), 80, &[9090], &[]);
         assert!(m.contains("Listen 80\nListen 9090\n"), "{m}");
 
         // Sem porta própria, nada muda.
